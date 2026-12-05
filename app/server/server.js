@@ -72,10 +72,10 @@ function startConversion (taskId, tps, source, data, planId, output) {
   worker.on('message', (result) => {
     const task = tasks.get(taskId)
     if (!task) return
+    task.files = result.files || []
     if (result.ok) {
       task.status = 'success'
       task.log = `converted to ${output}`
-      task.files = result.files || []
     } else {
       task.status = 'error'
       task.log = result.error || 'conversion failed'

@@ -58,7 +58,10 @@ pub struct Prescription {
 pub struct TrialPlan {
     pub name: String,
     pub beams: Vec<Beam>,
-    pub prescription: Option<Prescription>,
+    /// All prescriptions declared by the trial, in file order. A plan may
+    /// carry several prescriptions (e.g. an initial plan plus a boost) and
+    /// each beam references one by name.
+    pub prescriptions: Vec<Prescription>,
     /// Dose grid specification (voxel size in cm, dimensions, origin in cm).
     pub dose_grid: Option<DoseGridSpec>,
 }
@@ -80,17 +83,17 @@ pub fn parse_trial_file(text: &str) -> TrialPlan {
         .map(|block| parse_beam(&block))
         .collect::<Vec<_>>();
 
-    let prescription = find_blocks(text, "Prescription ={")
+    let prescriptions = find_blocks(text, "Prescription ={")
         .into_iter()
-        .next()
-        .map(|block| parse_prescription(&block));
+        .map(|block| parse_prescription(&block))
+        .collect::<Vec<_>>();
 
     let dose_grid = parse_dose_grid(text);
 
     TrialPlan {
         name,
         beams,
-        prescription,
+        prescriptions,
         dose_grid,
     }
 }
@@ -391,7 +394,7 @@ Trial ={
     #[test]
     fn parses_prescription() {
         let plan = parse_trial_file(SAMPLE);
-        let rx = plan.prescription.unwrap();
+        let rx = plan.prescriptions.first().unwrap();
         assert_eq!(rx.name, "Prescription_1");
         assert!((rx.dose_cgy - 200.0).abs() < 1e-9);
         assert!((rx.monitor_units - 388.0).abs() < 1e-9);

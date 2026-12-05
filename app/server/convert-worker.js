@@ -15,10 +15,8 @@ try {
   } else {
     result = JSON.parse(addon.convertTps(tps, source, data || null, planId || null, output))
   }
-  if (result.ok) {
-    result.files = addon.listOutputFiles(output)
-  }
+  result.files = addon.listOutputFiles(output)
   parentPort.postMessage({ taskId, ...result })
 } catch (error) {
-  parentPort.postMessage({ taskId, ok: false, error: String(error) })
+  parentPort.postMessage({ taskId, ok: false, error: String(error), files: [] })
 }

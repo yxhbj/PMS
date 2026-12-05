@@ -4,6 +4,7 @@ pub mod dicom_dvh;
 pub mod slice_view;
 pub mod web_ui;
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,30 @@ use std::process::ExitCode;
 
 use dvh::{compute_dvh, DoseGrid, DvhParams, Roi};
 use serde::{Deserialize, Serialize};
+
+thread_local! {
+    static LOG: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Clears the per-thread diagnostic log (used by the Node addon before running
+/// a conversion so errors can be returned with their details).
+pub fn clear_log() {
+    LOG.with(|log| log.borrow_mut().clear());
+}
+
+/// Returns and clears the per-thread diagnostic log.
+pub fn take_log() -> String {
+    LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
+}
+
+macro_rules! log_out {
+    ($($arg:tt)*) => {
+        LOG.with(|log| {
+            log.borrow_mut().push_str(&format!($($arg)*));
+            log.borrow_mut().push('\n');
+        })
+    };
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Tps {
@@ -184,7 +209,7 @@ pub fn run_serve(port: u16) -> ExitCode {
     match web_ui::serve(port) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             ExitCode::from(1)
         }
     }
@@ -204,7 +229,7 @@ pub fn run_slice(
     let volume = match drr::read_ct_series(&input) {
         Ok(volume) => volume,
         Err(error) => {
-            eprintln!("failed to read CT series {}: {error}", input.display());
+            log_out!("failed to read CT series {}: {error}", input.display());
             return ExitCode::from(1);
         }
     };
@@ -213,7 +238,7 @@ pub fn run_slice(
         Some(path) => match dicom_dvh::read_rtdose(&path) {
             Ok(grid) => Some(grid),
             Err(error) => {
-                eprintln!("failed to read RTDOSE {}: {error}", path.display());
+                log_out!("failed to read RTDOSE {}: {error}", path.display());
                 return ExitCode::from(1);
             }
         },
@@ -224,7 +249,7 @@ pub fn run_slice(
         Some(path) => match dicom_dvh::read_rtstruct(&path) {
             Ok(rois) => Some(rois),
             Err(error) => {
-                eprintln!("failed to read RTSTRUCT {}: {error}", path.display());
+                log_out!("failed to read RTSTRUCT {}: {error}", path.display());
                 return ExitCode::from(1);
             }
         },
@@ -244,7 +269,7 @@ pub fn run_slice(
     if let Err(error) =
         slice_view::write_png(&output, rendered.width, rendered.height, &rendered.rgba)
     {
-        eprintln!("failed to write {}: {error}", output.display());
+        log_out!("failed to write {}: {error}", output.display());
         return ExitCode::from(1);
     }
 
@@ -276,7 +301,7 @@ fn run_dvh_extract(input: PathBuf, format: DvhFormat, out: Option<PathBuf>) -> E
     let text = match fs::read_to_string(&input) {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("failed to read {}: {error}", input.display());
+            log_out!("failed to read {}: {error}", input.display());
             return ExitCode::from(1);
         }
     };
@@ -284,7 +309,7 @@ fn run_dvh_extract(input: PathBuf, format: DvhFormat, out: Option<PathBuf>) -> E
     let parsed: DvhInput = match serde_json::from_str(&text) {
         Ok(parsed) => parsed,
         Err(error) => {
-            eprintln!("failed to parse {}: {error}", input.display());
+            log_out!("failed to parse {}: {error}", input.display());
             return ExitCode::from(1);
         }
     };
@@ -302,14 +327,14 @@ pub fn run_dvh_from_dicom(
     let grid = match dicom_dvh::read_rtdose(&dose) {
         Ok(grid) => grid,
         Err(error) => {
-            eprintln!("failed to read RTDOSE {}: {error}", dose.display());
+            log_out!("failed to read RTDOSE {}: {error}", dose.display());
             return ExitCode::from(1);
         }
     };
     let mut rois = match dicom_dvh::read_rtstruct(&structure) {
         Ok(rois) => rois,
         Err(error) => {
-            eprintln!("failed to read RTSTRUCT {}: {error}", structure.display());
+            log_out!("failed to read RTSTRUCT {}: {error}", structure.display());
             return ExitCode::from(1);
         }
     };
@@ -331,7 +356,7 @@ fn emit_dvh_output(
         match compute_dvh(grid, roi, params) {
             Ok(result) => results.push(result),
             Err(error) => {
-                eprintln!("skipping ROI '{}': {error}", roi.name);
+                log_out!("skipping ROI '{}': {error}", roi.name);
             }
         }
     }
@@ -343,7 +368,7 @@ fn emit_dvh_output(
         }) {
             Ok(json) => json,
             Err(error) => {
-                eprintln!("failed to encode output: {error}");
+                log_out!("failed to encode output: {error}");
                 return ExitCode::from(1);
             }
         },
@@ -353,7 +378,7 @@ fn emit_dvh_output(
     match out {
         Some(path) => {
             if let Err(error) = fs::write(&path, rendered) {
-                eprintln!("failed to write {}: {error}", path.display());
+                log_out!("failed to write {}: {error}", path.display());
                 return ExitCode::from(1);
             }
         }
@@ -413,7 +438,7 @@ pub fn run_drr(input: PathBuf, output: PathBuf, gantry: f64, width: u32, height:
     let volume = match drr::read_ct_series(&input) {
         Ok(volume) => volume,
         Err(error) => {
-            eprintln!("failed to read CT series {}: {error}", input.display());
+            log_out!("failed to read CT series {}: {error}", input.display());
             return ExitCode::from(1);
         }
     };
@@ -426,7 +451,7 @@ pub fn run_drr(input: PathBuf, output: PathBuf, gantry: f64, width: u32, height:
     let drr = drr::compute_drr(&volume, &params);
 
     if let Err(error) = write_pgm16(&output, width, height, &drr) {
-        eprintln!("failed to write {}: {error}", output.display());
+        log_out!("failed to write {}: {error}", output.display());
         return ExitCode::from(1);
     }
 
@@ -453,7 +478,7 @@ pub fn run_bev(
     let aperture = match bev::compute_bev(&input, beam) {
         Ok(aperture) => aperture,
         Err(error) => {
-            eprintln!("failed to compute BEV for {}: {error}", input.display());
+            log_out!("failed to compute BEV for {}: {error}", input.display());
             return ExitCode::from(1);
         }
     };
@@ -462,14 +487,14 @@ pub fn run_bev(
         let output_path = match output {
             Some(path) => path,
             None => {
-                eprintln!("--output <png> is required when --ct is provided");
+                log_out!("--output <png> is required when --ct is provided");
                 return ExitCode::from(1);
             }
         };
         let volume = match drr::read_ct_series(&ct_dir) {
             Ok(volume) => volume,
             Err(error) => {
-                eprintln!("failed to read CT series {}: {error}", ct_dir.display());
+                log_out!("failed to read CT series {}: {error}", ct_dir.display());
                 return ExitCode::from(1);
             }
         };
@@ -480,7 +505,7 @@ pub fn run_bev(
             rendered.height,
             &rendered.rgba,
         ) {
-            eprintln!("failed to write {}: {error}", output_path.display());
+            log_out!("failed to write {}: {error}", output_path.display());
             return ExitCode::from(1);
         }
         println!(
@@ -494,7 +519,7 @@ pub fn run_bev(
     let rendered = match serde_json::to_string_pretty(&aperture) {
         Ok(json) => json,
         Err(error) => {
-            eprintln!("failed to encode BEV output: {error}");
+            log_out!("failed to encode BEV output: {error}");
             return ExitCode::from(1);
         }
     };
@@ -502,7 +527,7 @@ pub fn run_bev(
     match output {
         Some(path) => {
             if let Err(error) = fs::write(&path, rendered) {
-                eprintln!("failed to write {}: {error}", path.display());
+                log_out!("failed to write {}: {error}", path.display());
                 return ExitCode::from(1);
             }
         }
@@ -550,7 +575,7 @@ fn write_pgm16(
 /// Runs the full Pinnacle conversion chain (CT, RTSTRUCT, RTPLAN, RTDOSE).
 pub fn run_convert(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -> ExitCode {
     if let Err(error) = fs::create_dir_all(&output) {
-        eprintln!(
+        log_out!(
             "failed to create output directory {}: {error}",
             output.display()
         );
@@ -558,25 +583,25 @@ pub fn run_convert(input: PathBuf, output: PathBuf, plan: usize, image_set: usiz
     }
 
     let ct_dir = output.join("CT");
-    eprintln!("[CT] converting...");
+    log_out!("[CT] converting...");
     if run_pinnacle_ct(input.clone(), ct_dir, image_set) != ExitCode::SUCCESS {
         return ExitCode::from(1);
     }
 
     let rtstruct = output.join(format!("RTSTRUCT_plan{plan:02}.dcm"));
-    eprintln!("[RTSTRUCT] converting...");
+    log_out!("[RTSTRUCT] converting...");
     if run_pinnacle_rtstruct(input.clone(), rtstruct, plan, image_set) != ExitCode::SUCCESS {
         return ExitCode::from(1);
     }
 
     let rtplan = output.join(format!("RTPLAN_plan{plan:02}.dcm"));
-    eprintln!("[RTPLAN] converting...");
+    log_out!("[RTPLAN] converting...");
     if run_pinnacle_rtplan(input.clone(), rtplan, plan, image_set) != ExitCode::SUCCESS {
         return ExitCode::from(1);
     }
 
     let rtdose = output.join(format!("RTDOSE_plan{plan:02}.dcm"));
-    eprintln!("[RTDOSE] converting...");
+    log_out!("[RTDOSE] converting...");
     if run_pinnacle_rtdose(input.clone(), rtdose, plan, image_set) != ExitCode::SUCCESS {
         return ExitCode::from(1);
     }
@@ -596,12 +621,12 @@ pub fn run_convert_tps(
     plan_id: Option<String>,
     data: Option<PathBuf>,
 ) -> ExitCode {
-    let progress = |message: &str| eprintln!("[pms] {message}");
+    let progress = |message: &str| log_out!("[pms] {message}");
 
     let (source_root, extracted) = match maybe_extract_source(&source, &output) {
         Ok(resolved) => resolved,
         Err(error) => {
-            eprintln!("failed to prepare source: {error}");
+            log_out!("failed to prepare source: {error}");
             return ExitCode::from(1);
         }
     };
@@ -616,19 +641,19 @@ pub fn run_convert_tps(
             Ok(dir) => dir,
             Err(error) => {
                 cleanup_extracted(extracted, &source_root);
-                eprintln!("{error}");
+                log_out!("{error}");
                 return ExitCode::from(1);
             }
         };
         if options.plan_ids.is_empty() {
             match discover_taichi_model(&patient_dir) {
                 Ok(model_uid) => {
-                    eprintln!("[pms] TaiChi model auto-selected: {model_uid}");
+                    log_out!("[pms] TaiChi model auto-selected: {model_uid}");
                     options.plan_ids = vec![model_uid];
                 }
                 Err(error) => {
                     cleanup_extracted(extracted, &source_root);
-                    eprintln!("{error}");
+                    log_out!("{error}");
                     return ExitCode::from(1);
                 }
             }
@@ -692,11 +717,11 @@ pub fn run_convert_tps(
             ExitCode::SUCCESS
         }
         Ok(status) => {
-            eprintln!("conversion finished with status {status}");
+            log_out!("conversion finished with status {status}");
             ExitCode::from(1)
         }
         Err(error) => {
-            eprintln!("conversion failed: {error}");
+            log_out!("conversion failed: {error}");
             ExitCode::from(1)
         }
     }
@@ -848,7 +873,7 @@ fn run_convert_taichi(source: &Path, output: &Path, options: &convert::ExportOpt
                 &attempt.object_issues,
             );
             for issue in &attempt.object_issues {
-                eprintln!("[pms] {}: {}", issue.object, issue.reason);
+                log_out!("[pms] {}: {}", issue.object, issue.reason);
             }
             match status {
                 convert::conversion_outcome::ConversionStatus::Success
@@ -857,13 +882,13 @@ fn run_convert_taichi(source: &Path, output: &Path, options: &convert::ExportOpt
                     ExitCode::SUCCESS
                 }
                 _ => {
-                    eprintln!("TaiChi conversion produced no complete output");
+                    log_out!("TaiChi conversion produced no complete output");
                     ExitCode::from(1)
                 }
             }
         }
         Err(error) => {
-            eprintln!("TaiChi conversion failed: {error}");
+            log_out!("TaiChi conversion failed: {error}");
             ExitCode::from(1)
         }
     }
@@ -900,13 +925,13 @@ fn run_convert_raystation_multi(
         collect_rsbak_files(source, &mut backups);
         backups.sort();
         if backups.is_empty() {
-            eprintln!(
+            log_out!(
                 "RayStation source {} contains no .rsbak backup files",
                 source.display()
             );
             return ExitCode::from(1);
         }
-        eprintln!(
+        log_out!(
             "[pms] found {} RayStation backup file(s) under {}",
             backups.len(),
             source.display()
@@ -917,20 +942,20 @@ fn run_convert_raystation_multi(
 
     let mut succeeded = 0usize;
     for backup in &backups {
-        eprintln!("[pms] converting {}", backup.display());
+        log_out!("[pms] converting {}", backup.display());
         if run_convert_raystation(backup, output, options) == ExitCode::SUCCESS {
             succeeded += 1;
         }
     }
 
     if succeeded == 0 {
-        eprintln!(
+        log_out!(
             "RayStation conversion produced no output from {} backup file(s)",
             backups.len()
         );
         ExitCode::from(1)
     } else {
-        eprintln!(
+        log_out!(
             "converted {}/{} RayStation backup file(s) to {}",
             succeeded,
             backups.len(),
@@ -949,20 +974,20 @@ fn run_convert_raystation(
     let context = match convert::RayStationPatientContext::load(source) {
         Ok(context) => context,
         Err(error) => {
-            eprintln!("RayStation conversion failed: {error}");
+            log_out!("RayStation conversion failed: {error}");
             return ExitCode::from(1);
         }
     };
 
     if let Err(error) = convert::write_raystation_export_summary(output, &context) {
-        eprintln!("[pms] summary: {error}");
+        log_out!("[pms] summary: {error}");
     }
 
     let mut exported_image_sets: Vec<String> = Vec::new();
     for image in &context.images {
         if !image.image_stack.has_dicom_dataset_payload || !image.image_stack.has_pixel_data_payload
         {
-            eprintln!(
+            log_out!(
                 "[pms] skipping image set {}: missing DICOM dataset or pixel payload",
                 image.image_set_id
             );
@@ -976,14 +1001,14 @@ fn run_convert_raystation(
             output,
         ) {
             Ok(result) => {
-                eprintln!(
+                log_out!(
                     "[pms] RayStation image set {} -> {} slices",
                     image.image_set_id,
                     result.output_files.len()
                 );
                 exported_image_sets.push(image.image_set_id.clone());
             }
-            Err(error) => eprintln!("[pms] image set {} failed: {error}", image.image_set_id),
+            Err(error) => log_out!("[pms] image set {} failed: {error}", image.image_set_id),
         }
     }
 
@@ -994,9 +1019,10 @@ fn run_convert_raystation(
             .iter()
             .find(|image| image.image_set_id == plan.primary_image_set_id)
         else {
-            eprintln!(
+            log_out!(
                 "[pms] RTSTRUCT skip {}: primary image {} missing",
-                plan.export_input.plan_name, plan.primary_image_set_id
+                plan.export_input.plan_name,
+                plan.primary_image_set_id
             );
             continue;
         };
@@ -1004,14 +1030,14 @@ fn run_convert_raystation(
             .iter()
             .any(|id| id == &plan.primary_image_set_id)
         {
-            eprintln!(
+            log_out!(
                 "[pms] RTSTRUCT skip {}: primary image was not written",
                 plan.export_input.plan_name
             );
             continue;
         }
         if !convert::raystation_rtstruct_blockers(plan, Some(primary_image)).is_empty() {
-            eprintln!(
+            log_out!(
                 "[pms] RTSTRUCT skip {}: source blockers",
                 plan.export_input.plan_name
             );
@@ -1024,10 +1050,10 @@ fn run_convert_raystation(
             output,
         ) {
             Ok(path) => {
-                eprintln!("[pms] RTSTRUCT {path}");
+                log_out!("[pms] RTSTRUCT {path}");
                 exported_rtstruct_plan_ids.push(plan.plan_id.clone());
             }
-            Err(error) => eprintln!(
+            Err(error) => log_out!(
                 "[pms] RTSTRUCT {} failed: {error}",
                 plan.export_input.plan_name
             ),
@@ -1037,7 +1063,7 @@ fn run_convert_raystation(
     let mut exported_rtplan_plan_ids: Vec<String> = Vec::new();
     for plan in &context.plans {
         if !exported_rtstruct_plan_ids.contains(&plan.plan_id) {
-            eprintln!(
+            log_out!(
                 "[pms] RTPLAN skip {}: referenced RTSTRUCT was not written",
                 plan.export_input.plan_name
             );
@@ -1046,17 +1072,17 @@ fn run_convert_raystation(
         match context.build_plan_rtplan_export_request(&plan.plan_id, output) {
             Ok(Some(request)) => match dicom::export_rtplan(&request.write_request) {
                 Ok(response) if response.beam_count > 0 => {
-                    eprintln!("[pms] RTPLAN {} beams", response.beam_count);
+                    log_out!("[pms] RTPLAN {} beams", response.beam_count);
                     exported_rtplan_plan_ids.push(plan.plan_id.clone());
                 }
-                Ok(_) => eprintln!("[pms] RTPLAN {}: zero beams", plan.export_input.plan_name),
-                Err(error) => eprintln!(
+                Ok(_) => log_out!("[pms] RTPLAN {}: zero beams", plan.export_input.plan_name),
+                Err(error) => log_out!(
                     "[pms] RTPLAN {} failed: {error}",
                     plan.export_input.plan_name
                 ),
             },
-            Ok(None) => eprintln!("[pms] RTPLAN skip {}", plan.export_input.plan_name),
-            Err(error) => eprintln!(
+            Ok(None) => log_out!("[pms] RTPLAN skip {}", plan.export_input.plan_name),
+            Err(error) => log_out!(
                 "[pms] RTPLAN {} failed: {error}",
                 plan.export_input.plan_name
             ),
@@ -1075,18 +1101,18 @@ fn run_convert_raystation(
                     &request.preordered_values_f64,
                 ) {
                     Ok(response) if response.has_output => {
-                        eprintln!("[pms] RTDOSE");
+                        log_out!("[pms] RTDOSE");
                         dose_count += 1;
                     }
-                    Ok(_) => eprintln!("[pms] RTDOSE {}: no output", plan.export_input.plan_name),
-                    Err(error) => eprintln!(
+                    Ok(_) => log_out!("[pms] RTDOSE {}: no output", plan.export_input.plan_name),
+                    Err(error) => log_out!(
                         "[pms] RTDOSE {} failed: {error}",
                         plan.export_input.plan_name
                     ),
                 }
             }
             Ok(None) => {}
-            Err(error) => eprintln!(
+            Err(error) => log_out!(
                 "[pms] RTDOSE {} failed: {error}",
                 plan.export_input.plan_name
             ),
@@ -1095,7 +1121,7 @@ fn run_convert_raystation(
             match context.build_plan_fraction_rtdose_export_requests(&plan.plan_id, output) {
                 Ok(requests) => requests,
                 Err(error) => {
-                    eprintln!(
+                    log_out!(
                         "[pms] fraction RTDOSE {} failed: {error}",
                         plan.export_input.plan_name
                     );
@@ -1108,11 +1134,11 @@ fn run_convert_raystation(
                 &request.preordered_values_f64,
             ) {
                 Ok(response) if response.has_output => dose_count += 1,
-                Ok(_) => eprintln!(
+                Ok(_) => log_out!(
                     "[pms] fraction RTDOSE {}: no output",
                     plan.export_input.plan_name
                 ),
-                Err(error) => eprintln!(
+                Err(error) => log_out!(
                     "[pms] fraction RTDOSE {} failed: {error}",
                     plan.export_input.plan_name
                 ),
@@ -1125,7 +1151,7 @@ fn run_convert_raystation(
         && exported_rtplan_plan_ids.is_empty()
         && dose_count == 0
     {
-        eprintln!("RayStation conversion produced no output");
+        log_out!("RayStation conversion produced no output");
         return ExitCode::from(1);
     }
 
@@ -1148,7 +1174,7 @@ fn run_pinnacle_ct(input: PathBuf, output: PathBuf, image_set: usize) -> ExitCod
     let source = match pinnacle::detect_source(&input) {
         Ok(source) => source,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -1156,14 +1182,14 @@ fn run_pinnacle_ct(input: PathBuf, output: PathBuf, image_set: usize) -> ExitCod
     let image = match pinnacle::read_image_set(source.patient_dir(), image_set) {
         Ok(image) => image,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
 
     let header = &image.header;
     if header.modality != "CT" {
-        eprintln!(
+        log_out!(
             "warning: ImageSet_{image_set} modality is {:?}, expected CT",
             header.modality
         );
@@ -1247,7 +1273,7 @@ fn run_pinnacle_ct(input: PathBuf, output: PathBuf, image_set: usize) -> ExitCod
         };
 
         if let Err(error) = dicom::write_ct_slice(&request) {
-            eprintln!("failed to write slice {k}: {error}");
+            log_out!("failed to write slice {k}: {error}");
             return ExitCode::from(1);
         }
     }
@@ -1286,7 +1312,7 @@ fn run_pinnacle_rtstruct(
     let source = match pinnacle::detect_source(&input) {
         Ok(source) => source,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -1294,28 +1320,28 @@ fn run_pinnacle_rtstruct(
     let image = match pinnacle::read_image_set(source.patient_dir(), image_set) {
         Ok(image) => image,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
 
     let plan_dir = source.patient_dir().join(format!("Plan_{plan}"));
     if !plan_dir.is_dir() {
-        eprintln!("plan directory {} does not exist", plan_dir.display());
+        log_out!("plan directory {} does not exist", plan_dir.display());
         return ExitCode::from(1);
     }
 
     let roi_text = match pinnacle::read_plan_text(&plan_dir, "plan.roi") {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
     let points_text = match pinnacle::read_plan_text(&plan_dir, "plan.Points") {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -1479,7 +1505,7 @@ fn run_pinnacle_rtstruct(
     };
 
     if let Err(error) = dicom::write_rtstruct_file(&request) {
-        eprintln!("failed to write RTSTRUCT: {error}");
+        log_out!("failed to write RTSTRUCT: {error}");
         return ExitCode::from(1);
     }
 
@@ -1527,7 +1553,7 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let source = match pinnacle::detect_source(&input) {
         Ok(source) => source,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -1535,35 +1561,35 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let image = match pinnacle::read_image_set(source.patient_dir(), image_set) {
         Ok(image) => image,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
 
     let plan_dir = source.patient_dir().join(format!("Plan_{plan}"));
     if !plan_dir.is_dir() {
-        eprintln!("plan directory {} does not exist", plan_dir.display());
+        log_out!("plan directory {} does not exist", plan_dir.display());
         return ExitCode::from(1);
     }
 
     let trial_text = match pinnacle::read_plan_text(&plan_dir, "plan.Trial") {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
     let points_text = match pinnacle::read_plan_text(&plan_dir, "plan.Points") {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
     let roi_text = match pinnacle::read_plan_text(&plan_dir, "plan.roi") {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -1576,7 +1602,7 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let machine = pinnacle::parse_machine_file(&machine_text);
 
     if trial.beams.is_empty() {
-        eprintln!("plan {plan} has no beams in plan.Trial");
+        log_out!("plan {plan} has no beams in plan.Trial");
         return ExitCode::from(1);
     }
 
@@ -1628,16 +1654,22 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
         .filter(|value| *value > 0.0)
         .unwrap_or(1000.0);
 
-    // Prescription.
-    let prescription = trial.prescription.clone().unwrap_or_default();
-    let prescription_dose = if prescription.dose_cgy > 0.0 {
-        prescription.dose_cgy
-    } else {
-        100.0
-    };
-
     let mut beams: Vec<dicom::BeamInput> = Vec::new();
     for (index, beam) in trial.beams.iter().enumerate() {
+        // Each beam references its own prescription by name; resolve the
+        // per-beam prescription dose from the full prescription list.
+        let prescription_dose = trial
+            .prescriptions
+            .iter()
+            .find(|rx| rx.name == beam.prescription_name)
+            .map(|rx| {
+                if rx.dose_cgy > 0.0 {
+                    rx.dose_cgy
+                } else {
+                    100.0
+                }
+            })
+            .unwrap_or(100.0);
         let mut control_points = Vec::new();
         // Pinnacle control-point weights are per-segment increments; the
         // writer sums and normalizes them back into cumulative meterset
@@ -1718,23 +1750,34 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
             name: "6MV".to_string(),
             dose_per_mu_at_calibration: 1.0,
         }],
-        prescriptions: vec![dicom::Prescription {
-            name: prescription.name.clone(),
-            number_of_fractions: if prescription.fractions > 0.0 {
-                prescription.fractions
-            } else {
-                1.0
-            },
-            dose_value: Some(prescription_dose / 100.0),
-            dose_volume: Some(100.0),
-            dose_absolute_volume: Some(0.0),
-            prescription_type: Some("DoseAtVolume".to_string()),
-            relative_prescription_level: Some(1.0),
-            referenced_roi_number: rois
-                .iter()
-                .position(|roi| roi.name == prescription.roi_name)
-                .map(|index| (index + 1) as i64),
-        }],
+        prescriptions: trial
+            .prescriptions
+            .iter()
+            .map(|rx| {
+                let dose_cgy = if rx.dose_cgy > 0.0 {
+                    rx.dose_cgy
+                } else {
+                    100.0
+                };
+                dicom::Prescription {
+                    name: rx.name.clone(),
+                    number_of_fractions: if rx.fractions > 0.0 {
+                        rx.fractions
+                    } else {
+                        1.0
+                    },
+                    dose_value: Some(dose_cgy / 100.0),
+                    dose_volume: Some(100.0),
+                    dose_absolute_volume: Some(0.0),
+                    prescription_type: Some("DoseAtVolume".to_string()),
+                    relative_prescription_level: Some(1.0),
+                    referenced_roi_number: rois
+                        .iter()
+                        .position(|roi| roi.name == rx.roi_name)
+                        .map(|index| (index + 1) as i64),
+                }
+            })
+            .collect(),
         dose_reference_points: Vec::new(),
         points: pois
             .iter()
@@ -1783,7 +1826,7 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     };
 
     if let Err(error) = dicom::export_rtplan(&request) {
-        eprintln!("failed to write RTPLAN: {error}");
+        log_out!("failed to write RTPLAN: {error}");
         return ExitCode::from(1);
     }
 
@@ -1835,7 +1878,7 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let source = match pinnacle::detect_source(&input) {
         Ok(source) => source,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -1843,28 +1886,28 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let image = match pinnacle::read_image_set(source.patient_dir(), image_set) {
         Ok(image) => image,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
 
     let plan_dir = source.patient_dir().join(format!("Plan_{plan}"));
     if !plan_dir.is_dir() {
-        eprintln!("plan directory {} does not exist", plan_dir.display());
+        log_out!("plan directory {} does not exist", plan_dir.display());
         return ExitCode::from(1);
     }
 
     let trial_text = match pinnacle::read_plan_text(&plan_dir, "plan.Trial") {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
     let trial = pinnacle::parse_trial_file(&trial_text);
 
     let Some(grid) = trial.dose_grid.clone() else {
-        eprintln!("plan {plan} has no dose grid in plan.Trial");
+        log_out!("plan {plan} has no dose grid in plan.Trial");
         return ExitCode::from(1);
     };
 
@@ -1879,14 +1922,14 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let summed = match pinnacle::sum_dose_volumes(&plan_dir, &beam_mu, &beam_indices, voxel_count) {
         Ok(summed) => summed,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
 
     let fractions = trial
-        .prescription
-        .as_ref()
+        .prescriptions
+        .first()
         .map(|rx| rx.fractions)
         .filter(|value| *value > 0.0)
         .unwrap_or(1.0);
@@ -1894,7 +1937,7 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let dicom_values = match pinnacle::to_dicom_order(&summed, &grid, fractions) {
         Ok(values) => values,
         Err(error) => {
-            eprintln!("{error}");
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -1947,7 +1990,7 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
         dose_grid_origin_cm: grid.origin_cm,
         dose_grid_spacing_cm: grid.voxel_size_cm,
         pixel_data_output_path: pixel_path.to_string_lossy().to_string(),
-        trial_prescription_dose: trial.prescription.as_ref().map(|rx| rx.dose_cgy / 100.0),
+        trial_prescription_dose: trial.prescriptions.first().map(|rx| rx.dose_cgy / 100.0),
         trial_prescription_percent: None,
         beams: Vec::new(),
     };
@@ -1975,12 +2018,12 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     };
 
     if let Err(error) = dicom::export_preordered_rtdose_f64(&request, &dicom_values) {
-        eprintln!("failed to write RTDOSE: {error}");
+        log_out!("failed to write RTDOSE: {error}");
         return ExitCode::from(1);
     }
     if let Err(error) = std::fs::remove_file(&pixel_path) {
         if pixel_path.exists() {
-            eprintln!("warning: failed to remove temp pixel file: {error}");
+            log_out!("warning: failed to remove temp pixel file: {error}");
         }
     }
 
@@ -2000,15 +2043,109 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
 // These run the same conversion/viewer code in-process (no `pms` subprocess),
 // so the Node service can drive everything through the N-API addon.
 
-/// Converts a local Pinnacle source (patient directory or `.tar`) to DICOM RT.
+/// Converts a local Pinnacle source to DICOM RT.
+///
+/// The source may be a `.tar` archive, a single patient directory, or an
+/// institution/`Mount` root: a root is searched recursively for patient
+/// directories (directories containing `ImageSet_*.header`) and each one is
+/// converted into `output/<patient-name>/`.
 pub fn convert_pinnacle(source: &Path, output: &Path) -> Result<(), String> {
-    match run_convert(source.to_path_buf(), output.to_path_buf(), 0, 0) {
-        ExitCode::SUCCESS => Ok(()),
-        _ => Err(format!(
-            "Pinnacle conversion failed for {}",
-            source.display()
-        )),
+    clear_log();
+
+    if source.is_file() || is_pinnacle_patient_dir(source) {
+        return match run_convert(source.to_path_buf(), output.to_path_buf(), 0, 0) {
+            ExitCode::SUCCESS => Ok(()),
+            _ => Err(take_log_or("Pinnacle conversion failed")),
+        };
     }
+
+    let patients = discover_pinnacle_patients(source);
+    if patients.is_empty() {
+        return Err(format!(
+            "Pinnacle source {} contains no patient directories (no ImageSet_*.header files)",
+            source.display()
+        ));
+    }
+
+    let mut succeeded = 0usize;
+    let mut failures = Vec::new();
+    for patient in &patients {
+        clear_log();
+        let name = patient
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("patient");
+        let patient_output = output.join(name);
+        if run_convert(patient.clone(), patient_output, 0, 0) == ExitCode::SUCCESS {
+            succeeded += 1;
+        } else {
+            let log = take_log();
+            let message = log.trim().to_string();
+            failures.push(format!(
+                "  {name}: {}",
+                if message.is_empty() {
+                    "conversion failed".to_string()
+                } else {
+                    message
+                }
+            ));
+        }
+    }
+
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "converted {succeeded}/{} Pinnacle patient(s) to {}\n{}",
+        patients.len(),
+        output.display(),
+        failures.join("\n")
+    ))
+}
+
+fn take_log_or(fallback: &str) -> String {
+    let log = take_log();
+    let message = log.trim().to_string();
+    if message.is_empty() {
+        fallback.to_string()
+    } else {
+        message
+    }
+}
+
+fn is_pinnacle_patient_dir(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                entry.file_name().to_str().is_some_and(|name| {
+                    name.starts_with("ImageSet_") && name.to_ascii_lowercase().ends_with(".header")
+                })
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn discover_pinnacle_patients(root: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, patients: &mut Vec<PathBuf>) {
+        if is_pinnacle_patient_dir(dir) {
+            patients.push(dir.to_path_buf());
+            return;
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut children: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect();
+            children.sort();
+            for child in children {
+                walk(&child, patients);
+            }
+        }
+    }
+    let mut patients = Vec::new();
+    walk(root, &mut patients);
+    patients
 }
 
 /// Converts a non-Pinnacle TPS source to DICOM RT.
@@ -2020,6 +2157,7 @@ pub fn convert_tps(
     output: &Path,
 ) -> Result<(), String> {
     let kind = Tps::parse(tps).ok_or_else(|| format!("unknown TPS: {tps}"))?;
+    clear_log();
     match run_convert_tps(
         source.to_path_buf(),
         output.to_path_buf(),
@@ -2028,11 +2166,11 @@ pub fn convert_tps(
         data.map(Path::to_path_buf),
     ) {
         ExitCode::SUCCESS => Ok(()),
-        _ => Err(format!(
+        _ => Err(take_log_or(&format!(
             "{} conversion failed for {}",
             kind.label(),
             source.display()
-        )),
+        ))),
     }
 }
 
@@ -2057,6 +2195,7 @@ pub fn render_slice(
     window: f64,
     level: f64,
 ) -> Result<Vec<u8>, String> {
+    clear_log();
     let tmp = web_ui::temp_png_path();
     let status = run_slice(
         ct_dir.to_path_buf(),
@@ -2069,13 +2208,14 @@ pub fn render_slice(
         level,
     );
     if status != ExitCode::SUCCESS {
-        return Err("slice render failed".to_string());
+        return Err(take_log_or("slice render failed"));
     }
     std::fs::read(&tmp).map_err(|error| error.to_string())
 }
 
 /// Renders a BEV image (DRR background + aperture overlay) for one beam.
 pub fn render_bev(rtplan: &Path, beam: u64, ct_dir: Option<&Path>) -> Result<Vec<u8>, String> {
+    clear_log();
     let tmp = web_ui::temp_png_path();
     let status = run_bev(
         rtplan.to_path_buf(),
@@ -2084,7 +2224,7 @@ pub fn render_bev(rtplan: &Path, beam: u64, ct_dir: Option<&Path>) -> Result<Vec
         ct_dir.map(Path::to_path_buf),
     );
     if status != ExitCode::SUCCESS {
-        return Err("BEV render failed".to_string());
+        return Err(take_log_or("BEV render failed"));
     }
     std::fs::read(&tmp).map_err(|error| error.to_string())
 }
@@ -2095,6 +2235,7 @@ pub fn dvh_from_dicom_json(
     structure: &Path,
     roi_filter: Vec<String>,
 ) -> Result<String, String> {
+    clear_log();
     let tmp = web_ui::temp_png_path().with_extension("json");
     let status = run_dvh_from_dicom(
         dose.to_path_buf(),
@@ -2104,7 +2245,7 @@ pub fn dvh_from_dicom_json(
         Some(tmp.clone()),
     );
     if status != ExitCode::SUCCESS {
-        return Err("DVH extraction failed".to_string());
+        return Err(take_log_or("DVH extraction failed"));
     }
     std::fs::read_to_string(&tmp).map_err(|error| error.to_string())
 }
