@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
-import { PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined } from '@ant-design/icons-vue'
+import { PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
 
 const tpsOptions = [
   { value: 'pinnacle', label: 'Pinnacle' },
@@ -24,6 +24,17 @@ const tasks = ref([])
 const formVisible = ref(false)
 const form = reactive({ source: '', output: '', tps: 'pinnacle', planId: '' })
 const adding = ref(false)
+
+const browse = reactive({
+  visible: false,
+  target: 'source',
+  path: '',
+  parent: null,
+  entries: [],
+  loading: false,
+  error: '',
+  selected: ''
+})
 
 const detailVisible = ref(false)
 const detail = reactive({ id: '', source: '', log: '', files: [] })
@@ -99,6 +110,46 @@ async function addTask () {
   } finally {
     adding.value = false
   }
+}
+
+async function openBrowse (target) {
+  browse.target = target
+  browse.visible = true
+  browse.error = ''
+  const current = target === 'source' ? form.source : form.output
+  await browseLoad(current && current.trim() ? current.trim() : '')
+}
+
+async function browseLoad (path) {
+  browse.loading = true
+  browse.error = ''
+  try {
+    const result = await api('browse', { path: path || '' })
+    if (!result.ok) { browse.error = result.error || '无法读取该目录'; return }
+    browse.path = result.path
+    browse.parent = result.parent
+    browse.entries = result.entries
+    browse.selected = ''
+  } finally {
+    browse.loading = false
+  }
+}
+
+function browseUp () {
+  if (browse.parent) browseLoad(browse.parent)
+}
+
+function browseEnter (entry) {
+  if (entry.isDir) browseLoad(entry.path)
+  else {
+    form[browse.target] = entry.path
+    browse.visible = false
+  }
+}
+
+function browseSelectDir () {
+  form[browse.target] = browse.path
+  browse.visible = false
 }
 
 async function removeTask (task) {
@@ -316,23 +367,79 @@ onBeforeUnmount(() => {
     >
       <a-form layout="vertical">
         <a-form-item label="数据源（文件夹 / .tar / .zip / .rsbak）">
-          <a-input
-            v-model:value="form.source"
-            placeholder="例如 E:\data\Test&Verify\Pinnacle\18159.1.tar"
-          />
+          <div class="input-with-browse">
+            <a-input
+              v-model:value="form.source"
+              placeholder="例如 E:\data\Test&Verify\Pinnacle\18159.1.tar"
+            />
+            <a-button @click="openBrowse('source')">
+              <template #icon><FolderOpenOutlined /></template>
+              浏览
+            </a-button>
+          </div>
         </a-form-item>
         <div class="row">
           <a-form-item label="TPS 类型" style="flex: 1">
             <a-select v-model:value="form.tps" :options="tpsOptions" />
           </a-form-item>
           <a-form-item label="输出目录" style="flex: 1.6">
-            <a-input v-model:value="form.output" placeholder="例如 C:\pms-out" />
+            <div class="input-with-browse">
+              <a-input v-model:value="form.output" placeholder="例如 C:\pms-out" />
+              <a-button @click="openBrowse('output')">
+                <template #icon><FolderOpenOutlined /></template>
+                浏览
+              </a-button>
+            </div>
           </a-form-item>
         </div>
         <a-form-item v-if="form.tps === 'taichi'" label="TaiChi 模型 UID（可选，单模型时自动发现）">
           <a-input v-model:value="form.planId" placeholder="留空自动选择" />
         </a-form-item>
       </a-form>
+    </a-modal>
+
+    <a-modal
+      v-model:open="browse.visible"
+      :title="browse.target === 'source' ? '选择数据源' : '选择输出目录'"
+      ok-text="选择此文件夹"
+      cancel-text="取消"
+      :ok-button-props="{ disabled: !browse.path }"
+      @ok="browseSelectDir"
+      :width="640"
+    >
+      <a-spin :spinning="browse.loading">
+        <div class="browse-path">{{ browse.path || '请选择驱动器 / 文件夹' }}</div>
+        <a-alert v-if="browse.error" type="error" show-icon :message="browse.error" style="margin-bottom: 0.5rem" />
+        <a-space style="margin-bottom: 0.5rem">
+          <a-button size="small" :disabled="!browse.parent" @click="browseUp">上一级</a-button>
+          <a-button size="small" @click="browseLoad('')">我的电脑</a-button>
+        </a-space>
+        <div class="browse-list">
+          <div
+            v-for="entry in browse.entries"
+            :key="entry.path"
+            class="browse-entry"
+            :class="{ dir: entry.isDir, selected: browse.selected === entry.path }"
+            @dblclick="browseEnter(entry)"
+            @click="browse.selected = entry.path"
+          >
+            <span class="browse-icon">{{ entry.isDir ? '📁' : '📄' }}</span>
+            <span class="browse-name">{{ entry.name }}</span>
+            <a-button
+              v-if="entry.isDir"
+              size="small"
+              type="link"
+              @click.stop="browseLoad(entry.path)"
+            >打开</a-button>
+            <a-button
+              v-else
+              size="small"
+              type="link"
+              @click.stop="browseEnter(entry)"
+            >选择</a-button>
+          </div>
+        </div>
+      </a-spin>
     </a-modal>
 
     <a-drawer v-model:open="detailVisible" title="任务日志" placement="right" :width="520">
@@ -409,6 +516,38 @@ body {
 }
 .toolbar { margin-bottom: 1rem; }
 .row { display: flex; gap: 1rem; }
+.input-with-browse { display: flex; gap: 0.5rem; }
+.input-with-browse .ant-input { flex: 1; }
+.browse-path {
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.82rem;
+  color: #8b949e;
+  word-break: break-all;
+  margin-bottom: 0.5rem;
+}
+.browse-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+}
+.browse-entry {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  cursor: pointer;
+  border-bottom: 1px solid #21262d;
+  font-size: 0.85rem;
+}
+.browse-entry:last-child { border-bottom: none; }
+.browse-entry:hover { background: #1c2128; }
+.browse-entry.selected { background: #1f6feb33; }
+.browse-entry .browse-icon { flex: none; }
+.browse-entry .browse-name { flex: 1; word-break: break-all; }
 .log {
   background: #0d1117;
   border: 1px solid #30363d;

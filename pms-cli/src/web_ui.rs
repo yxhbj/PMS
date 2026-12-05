@@ -102,6 +102,7 @@ pub fn serve(port: u16) -> Result<(), String> {
             ("POST", "/api/viewer-dvh") => viewer_dvh(&value),
             ("POST", "/api/viewer-drr") => viewer_drr(&value),
             ("POST", "/api/viewer-bev") => viewer_bev(&value),
+            ("POST", "/api/browse") => browse_dir(&value),
             _ => json!({ "error": "not found" }),
         };
 
@@ -572,4 +573,74 @@ fn list_output_files(output: &Path) -> Vec<String> {
         files.push("... (truncated)".to_string());
     }
     files
+}
+
+fn browse_dir(value: &Value) -> Value {
+    let requested = value
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+
+    // An empty path means "list available drives" (Windows).
+    if requested.trim().is_empty() {
+        let drives: Vec<Value> = (b'A'..=b'Z')
+            .filter_map(|letter| {
+                let root = format!("{}:\\", letter as char);
+                std::path::Path::new(&root)
+                    .exists()
+                    .then(|| json!({ "name": root, "isDir": true, "path": root }))
+            })
+            .collect();
+        return json!({ "ok": true, "path": "", "parent": null, "entries": drives });
+    }
+
+    let path = Path::new(&requested);
+    if !path.exists() {
+        return json!({ "ok": false, "error": format!("路径不存在: {requested}") });
+    }
+    if !path.is_dir() {
+        return json!({ "ok": false, "error": format!("不是文件夹: {requested}") });
+    }
+
+    let mut entries = Vec::new();
+    let Ok(read) = std::fs::read_dir(path) else {
+        return json!({ "ok": false, "error": format!("无法读取: {requested}") });
+    };
+    for entry in read.flatten() {
+        let child = entry.path();
+        let is_dir = child.is_dir();
+        entries.push(json!({
+            "name": entry.file_name().to_string_lossy().to_string(),
+            "isDir": is_dir,
+            "path": child.display().to_string(),
+        }));
+    }
+
+    entries.sort_by(|a, b| {
+        let a_dir = a["isDir"].as_bool().unwrap_or(false);
+        let b_dir = b["isDir"].as_bool().unwrap_or(false);
+        match (a_dir, b_dir) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase()),
+        }
+    });
+
+    // Parent is the directory one level up; drive roots have no parent.
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.display().to_string());
+
+    json!({
+        "ok": true,
+        "path": path.display().to_string(),
+        "parent": parent,
+        "entries": entries,
+    })
 }
