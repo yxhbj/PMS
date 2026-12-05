@@ -163,8 +163,32 @@ fn extract_tar(tar_path: &Path, dest: &Path) -> Result<()> {
     let file = std::fs::File::open(tar_path)
         .map_err(|error| PinnacleError::io("open archive", tar_path, error))?;
     let mut archive = tar::Archive::new(file);
-    archive
-        .unpack(dest)
-        .map_err(|error| PinnacleError::io("extract archive", tar_path, error))?;
+    let entries = archive
+        .entries()
+        .map_err(|error| PinnacleError::io("read archive entries", tar_path, error))?;
+    for entry in entries {
+        let mut entry =
+            entry.map_err(|error| PinnacleError::io("read archive entry", tar_path, error))?;
+        let entry_path = entry
+            .path()
+            .map_err(|error| PinnacleError::io("read archive entry path", tar_path, error))?;
+        // Windows rejects `:` in file names, and Pinnacle backup files embed
+        // timestamps such as `Patient.2026-07-23.20:54:49`. Replace `:` so the
+        // whole archive extracts on Windows; the reader ignores these files.
+        let sanitized = entry_path.to_string_lossy().replace(':', "_");
+        let out_path = dest.join(sanitized);
+        if entry.header().entry_type().is_dir() {
+            std::fs::create_dir_all(&out_path)
+                .map_err(|error| PinnacleError::io("create directory", &out_path, error))?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| PinnacleError::io("create directory", parent, error))?;
+            }
+            entry
+                .unpack(&out_path)
+                .map_err(|error| PinnacleError::io("unpack entry", &out_path, error))?;
+        }
+    }
     Ok(())
 }
