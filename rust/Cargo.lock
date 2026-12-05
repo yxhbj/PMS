@@ -1348,6 +1348,8 @@ dependencies = [
 name = "node-addon"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cli",
  "dvh",
  "napi",
  "napi-build",

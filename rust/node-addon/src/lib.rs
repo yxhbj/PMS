@@ -4,9 +4,13 @@
 //! does not reimplement any algorithm; it only (de)serializes JSON at the
 //! boundary and calls the same kernels the CLI uses.
 
+use std::path::Path;
+
+use base64::Engine as _;
 use dvh::{compute_dvh as compute_dvh_kernel, DoseGrid, DvhParams, Roi};
 use napi_derive::napi;
 use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Deserialize)]
 struct DvhRequest {
@@ -42,4 +46,113 @@ fn compute_dvh_impl(input: &str) -> Result<String, String> {
         );
     }
     serde_json::to_string(&results).map_err(|error| format!("encode response: {error}"))
+}
+
+fn ok() -> String {
+    json!({ "ok": true }).to_string()
+}
+
+fn err(message: String) -> String {
+    json!({ "ok": false, "error": message }).to_string()
+}
+
+/// Converts a local Pinnacle source (patient directory or `.tar`) to DICOM RT.
+#[napi]
+pub fn convert_pinnacle(source: String, output: String) -> String {
+    match cli::convert_pinnacle(Path::new(&source), Path::new(&output)) {
+        Ok(()) => ok(),
+        Err(message) => err(message),
+    }
+}
+
+/// Converts a non-Pinnacle TPS source to DICOM RT.
+#[napi]
+pub fn convert_tps(
+    tps: String,
+    source: String,
+    data: Option<String>,
+    plan_id: Option<String>,
+    output: String,
+) -> String {
+    match cli::convert_tps(
+        &tps,
+        Path::new(&source),
+        data.as_deref().map(Path::new),
+        plan_id.as_deref(),
+        Path::new(&output),
+    ) {
+        Ok(()) => ok(),
+        Err(message) => err(message),
+    }
+}
+
+/// Discovers the viewer inputs (CT dir, RTDOSE/RTSTRUCT/RTPLAN) in `output`.
+#[napi]
+pub fn viewer_inputs(output: String) -> String {
+    cli::viewer_inputs(Path::new(&output)).to_string()
+}
+
+/// Lists the converted output files (`.dcm` / `.json`) under `output`.
+#[napi]
+pub fn list_output_files(output: String) -> Vec<String> {
+    cli::list_output_files(Path::new(&output))
+}
+
+/// Renders one CT slice (with optional dose colorwash and contour overlay).
+#[napi]
+pub fn render_slice(
+    ct_dir: String,
+    index: u32,
+    dose: Option<String>,
+    structure: Option<String>,
+    window: f64,
+    level: f64,
+) -> String {
+    match cli::render_slice(
+        Path::new(&ct_dir),
+        index as u64,
+        dose.as_deref().map(Path::new),
+        structure.as_deref().map(Path::new),
+        window,
+        level,
+    ) {
+        Ok(bytes) => json!({
+            "ok": true,
+            "png": base64::engine::general_purpose::STANDARD.encode(bytes),
+        })
+        .to_string(),
+        Err(message) => err(message),
+    }
+}
+
+/// Renders a BEV image (DRR background + aperture overlay) for one beam.
+#[napi]
+pub fn render_bev(rtplan: String, beam: u32, ct_dir: Option<String>) -> String {
+    match cli::render_bev(
+        Path::new(&rtplan),
+        beam as u64,
+        ct_dir.as_deref().map(Path::new),
+    ) {
+        Ok(bytes) => json!({
+            "ok": true,
+            "png": base64::engine::general_purpose::STANDARD.encode(bytes),
+        })
+        .to_string(),
+        Err(message) => err(message),
+    }
+}
+
+/// Computes DVH from DICOM RTDOSE + RTSTRUCT and returns the JSON text.
+#[napi]
+pub fn dvh_from_dicom(dose: String, structure: String, roi: Vec<String>) -> String {
+    match cli::dvh_from_dicom_json(Path::new(&dose), Path::new(&structure), roi) {
+        Ok(json) => json,
+        Err(message) => err(message),
+    }
+}
+
+/// Shows a native file/folder picker and returns the chosen path, if any.
+#[napi]
+pub fn native_pick(kind: String, start: String) -> Option<String> {
+    cli::native_pick(&kind, &start)
 }

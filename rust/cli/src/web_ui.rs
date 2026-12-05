@@ -312,7 +312,7 @@ fn run_pms(args: &[String]) -> Result<String, String> {
     }
 }
 
-fn collect_dcm(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+pub fn collect_dcm(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -329,7 +329,7 @@ fn collect_dcm(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-fn find_file(root: &Path, predicate: impl Fn(&str) -> bool) -> Option<std::path::PathBuf> {
+pub fn find_file(root: &Path, predicate: impl Fn(&str) -> bool) -> Option<std::path::PathBuf> {
     let mut files = Vec::new();
     collect_dcm(root, &mut files);
     files
@@ -337,7 +337,7 @@ fn find_file(root: &Path, predicate: impl Fn(&str) -> bool) -> Option<std::path:
         .find(|p| predicate(p.file_name().and_then(|n| n.to_str()).unwrap_or_default()))
 }
 
-fn find_ct_dir(root: &Path) -> Option<std::path::PathBuf> {
+pub fn find_ct_dir(root: &Path) -> Option<std::path::PathBuf> {
     fn walk(dir: &Path) -> Option<std::path::PathBuf> {
         let entries = std::fs::read_dir(dir).ok()?;
         let mut has_ct = false;
@@ -367,7 +367,7 @@ fn find_ct_dir(root: &Path) -> Option<std::path::PathBuf> {
     walk(root)
 }
 
-fn viewer_inputs(value: &Value) -> Value {
+pub fn viewer_inputs(value: &Value) -> Value {
     let output = Path::new(
         value
             .get("output")
@@ -530,11 +530,11 @@ fn viewer_bev(value: &Value) -> Value {
     }
 }
 
-fn temp_png_path() -> std::path::PathBuf {
+pub fn temp_png_path() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("pms-viewer-{}.png", std::process::id()))
 }
 
-fn temp_pgm_path() -> std::path::PathBuf {
+pub fn temp_pgm_path() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("pms-viewer-{}.pgm", std::process::id()))
 }
 
@@ -558,7 +558,7 @@ fn read_pgm(path: &Path) -> Value {
     }
 }
 
-fn list_output_files(output: &Path) -> Vec<String> {
+pub fn list_output_files(output: &Path) -> Vec<String> {
     let mut files = Vec::new();
     fn walk(dir: &Path, files: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -586,7 +586,7 @@ fn list_output_files(output: &Path) -> Vec<String> {
     files
 }
 
-fn native_pick(value: &Value) -> Value {
+pub fn native_pick(value: &Value) -> Value {
     let kind = value
         .get("kind")
         .and_then(Value::as_str)
