@@ -72,10 +72,15 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - ✅ 已完成：DRR 独立重实现（`pms-drr`：CT 体读入 + 射线投射 + 三线性插值，
   `pms drr` 输出 16-bit PGM）；BEV 独立重实现（`pms-bev`：RTPLAN 铅门/MLC
   孔径投影，`pms bev` 输出 JSON）。
-- ✅ 已完成：轻量本地 Web GUI（`pms serve`，默认 http://127.0.0.1:8079）——
-  单页界面，选择数据源 / TPS 类型 / 输出目录即可转换（Pinnacle 及全部
-  其它 TPS），转换在子进程中执行并返回日志与输出文件列表，无筛选、无
-  服务器采集。
+- ✅ 已完成：Electron 桌面应用（`app/`，Electron + Vue 3 + Ant Design Vue，
+  复用 PMS 视觉风格与技术栈）——转换**任务队列**（添加任务自动排队、
+  状态/日志流式更新）+ 简化添加表单（只选数据源/TPS/输出）+ 结果查看器
+  （DVH 曲线 / DRR 图像 / BEV 射野孔径，走 `pms dvh/drr/bev` 后端）。
+  注：Electron 窗口在本开发沙箱（无显示/GPU）无法启动，需在正常桌面运行
+  `cd app && npm install && npm run start`。
+- ⏳ 待实现：CT 二维切片 + 剂量叠加 + 轮廓叠加的完整医学影像查看器
+  （PMS `DicomViewer.vue` 约 8900 行，含 3D/等剂量线/剂量云，需移植其
+  原生查看器 handler）。
 
 ## 明确不做
 
