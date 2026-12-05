@@ -1,7 +1,6 @@
 //! PMS command-line interface.
-//!
-//! `dvh` is the first fully implemented command; `convert` is reserved for
-//! the TPS plan parsers that are implemented in a later phase (see ROADMAP).
+
+mod dicom_dvh;
 
 use std::fs;
 use std::io::{self, Write};
@@ -124,6 +123,24 @@ enum DvhCommand {
         #[arg(long, short = 'o')]
         out: Option<PathBuf>,
     },
+    /// Compute DVH directly from DICOM RTDOSE and RTSTRUCT files.
+    FromDicom {
+        /// DICOM RTDOSE file.
+        #[arg(long)]
+        dose: PathBuf,
+        /// DICOM RTSTRUCT file.
+        #[arg(long)]
+        structure: PathBuf,
+        /// ROI name(s) to compute; omit for all ROIs.
+        #[arg(long)]
+        roi: Vec<String>,
+        /// Output format.
+        #[arg(long, short = 'f', value_enum, default_value_t = DvhFormat::Json)]
+        format: DvhFormat,
+        /// Output file; defaults to stdout.
+        #[arg(long, short = 'o')]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Copy, Clone, ValueEnum)]
@@ -161,8 +178,19 @@ fn main() -> ExitCode {
 }
 
 fn run_dvh(command: DvhCommand) -> ExitCode {
-    let DvhCommand::Extract { input, format, out } = command;
+    match command {
+        DvhCommand::Extract { input, format, out } => run_dvh_extract(input, format, out),
+        DvhCommand::FromDicom {
+            dose,
+            structure,
+            roi,
+            format,
+            out,
+        } => run_dvh_from_dicom(dose, structure, roi, format, out),
+    }
+}
 
+fn run_dvh_extract(input: PathBuf, format: DvhFormat, out: Option<PathBuf>) -> ExitCode {
     let text = match fs::read_to_string(&input) {
         Ok(text) => text,
         Err(error) => {
@@ -179,9 +207,46 @@ fn run_dvh(command: DvhCommand) -> ExitCode {
         }
     };
 
+    emit_dvh_output(&parsed.grid, &parsed.rois, &parsed.params, format, out)
+}
+
+fn run_dvh_from_dicom(
+    dose: PathBuf,
+    structure: PathBuf,
+    roi_filter: Vec<String>,
+    format: DvhFormat,
+    out: Option<PathBuf>,
+) -> ExitCode {
+    let grid = match dicom_dvh::read_rtdose(&dose) {
+        Ok(grid) => grid,
+        Err(error) => {
+            eprintln!("failed to read RTDOSE {}: {error}", dose.display());
+            return ExitCode::from(1);
+        }
+    };
+    let mut rois = match dicom_dvh::read_rtstruct(&structure) {
+        Ok(rois) => rois,
+        Err(error) => {
+            eprintln!("failed to read RTSTRUCT {}: {error}", structure.display());
+            return ExitCode::from(1);
+        }
+    };
+    if !roi_filter.is_empty() {
+        rois.retain(|roi| roi_filter.iter().any(|name| name == &roi.name));
+    }
+    emit_dvh_output(&grid, &rois, &DvhParams::default(), format, out)
+}
+
+fn emit_dvh_output(
+    grid: &DoseGrid,
+    rois: &[Roi],
+    params: &DvhParams,
+    format: DvhFormat,
+    out: Option<PathBuf>,
+) -> ExitCode {
     let mut results = Vec::new();
-    for roi in &parsed.rois {
-        match compute_dvh(&parsed.grid, roi, &parsed.params) {
+    for roi in rois {
+        match compute_dvh(grid, roi, params) {
             Ok(result) => results.push(result),
             Err(error) => {
                 eprintln!("skipping ROI '{}': {error}", roi.name);
@@ -191,7 +256,7 @@ fn run_dvh(command: DvhCommand) -> ExitCode {
 
     let rendered = match format {
         DvhFormat::Json => match serde_json::to_string_pretty(&JsonOutput {
-            dose_unit: parsed.grid.dose_unit,
+            dose_unit: grid.dose_unit.clone(),
             results,
         }) {
             Ok(json) => json,

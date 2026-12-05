@@ -10,6 +10,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+dicom-core = "0.8"
+dicom-dictionary-std = "0.8"
+dicom-object = "0.8"
 pms-dvh = { path = "../pms-dvh" }
 pms-pinnacle = { path = "../pms-pinnacle" }
 pms-dicom = { path = "../pms-dicom" }

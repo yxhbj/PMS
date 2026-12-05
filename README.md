@@ -159,6 +159,16 @@ DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
 "接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
 
+也可直接从转换出的 DICOM（RTDOSE + RTSTRUCT）提取 DVH：
+
+```bash
+# 全部 ROI
+pms dvh from-dicom --dose rtdose.dcm --structure rtstruct.dcm
+
+# 指定 ROI
+pms dvh from-dicom --dose rtdose.dcm --structure rtstruct.dcm --roi GTV --roi "Spinal Cord" --format csv --out dvh.csv
+```
+
 ## Roadmap / 路线图
 
 | 阶段 | 内容 | 状态 |

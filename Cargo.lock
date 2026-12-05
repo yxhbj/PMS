@@ -1027,6 +1027,9 @@ name = "pms-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
  "pms-dicom",
  "pms-dvh",
  "pms-pinnacle",
