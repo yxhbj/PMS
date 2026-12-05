@@ -71,17 +71,20 @@ node-addon → dvh（过渡期）
 ```bash
 # Rust（在 rust/ 目录下，产物写入根目录 target/）
 cd rust
-cargo build --workspace
+cargo build --workspace   # 编译 Rust 库与 node-addon
 cargo test --workspace
-cargo run -p cli -- dvh extract --input <file.json>
 
 # Node / 前端（在 app/ 目录下）
 cd app
 npm install
 npm run build      # 构建 Vue 前端到 app/dist
 npm test           # 运行纯 Node 移植的测试
-npm start          # 启动 Node 服务（加载 node_addon.node）
+npm start          # 启动服务（唯一入口，无 exe）
 ```
+
+> ⚠️ 不再提供 `pms` 命令行二进制（不产生 exe）。下文各章节中的 `pms ...`
+> 命令对应 Rust `cli` 库的能力，实际交互入口为 `npm start`（浏览器 GUI，
+> 通过 `node-addon` 调用 Rust 内核）。
 
 ## DVH extraction / DVH 提取
 
@@ -122,11 +125,7 @@ pms dvh extract --input plan.json --format json --out dvh.json
 pms dvh extract --input plan.json --format csv --out dvh.csv
 ```
 
-仓库内有一个可运行的示例：[rust/examples/dvh-sample.json](rust/examples/dvh-sample.json)：
-
-```bash
-cd rust && cargo run -q -p cli -- dvh extract --input examples/dvh-sample.json
-```
+仓库内有一个可运行的示例：[rust/examples/dvh-sample.json](rust/examples/dvh-sample.json)。
 
 ## Pinnacle CT conversion / Pinnacle CT 转换
 
