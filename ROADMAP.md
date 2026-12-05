@@ -84,8 +84,9 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   回填对应输入框。
 - ✅ 已完成：添加任务表单按 TPS 类型动态显示源路径——先选 TPS，再按类型显示
   所需输入：Eclipse 为「数据库路径 + 数据路径」两个文件夹；RayStation 为
-  单个 `.rsbak` 文件；Monaco/TOMO/VenusX 为单个目录；Pinnacle/TaiChi 支持
-  文件或文件夹。Eclipse 的 `--data`（FileData 根目录）覆盖快照声明的根目录。
+  单个 `.rsbak` 文件或包含 `.rsbak` 的文件夹（递归自动搜索全部备份并逐个
+  转换）；Monaco/TOMO/VenusX 为单个目录；Pinnacle/TaiChi 支持文件或文件夹。
+  Eclipse 的 `--data`（FileData 根目录）覆盖快照声明的根目录。
 - ⏳ 待实现：PMS 完整医学影像查看器的 3D / 等剂量线 / 剂量云等高级视图
   （`DicomViewer.vue` 约 8900 行，需移植其原生查看器 handler）。
 
