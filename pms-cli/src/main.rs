@@ -69,6 +69,21 @@ enum PinnacleCommand {
         #[arg(long, default_value_t = 0)]
         image_set: usize,
     },
+    /// Convert a Pinnacle plan to DICOM RTPLAN.
+    Rtplan {
+        /// Patient directory or `.tar` archive.
+        #[arg(long, short = 'i')]
+        input: PathBuf,
+        /// Output DICOM RTPLAN file path.
+        #[arg(long, short = 'o')]
+        output: PathBuf,
+        /// Plan index (defaults to 0).
+        #[arg(long, default_value_t = 0)]
+        plan: usize,
+        /// Image set index that carries the referenced CT UIDs.
+        #[arg(long, default_value_t = 0)]
+        image_set: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -198,20 +213,28 @@ fn render_csv(results: &[pms_dvh::DvhResult]) -> String {
 }
 
 fn run_pinnacle(command: PinnacleCommand) -> ExitCode {
-    let (input, output, image_set) = match command {
+    match command {
         PinnacleCommand::Ct {
             input,
             output,
             image_set,
-        } => (input, output, image_set),
+        } => run_pinnacle_ct(input, output, image_set),
         PinnacleCommand::Rtstruct {
             input,
             output,
             plan,
             image_set,
-        } => return run_pinnacle_rtstruct(input, output, plan, image_set),
-    };
+        } => run_pinnacle_rtstruct(input, output, plan, image_set),
+        PinnacleCommand::Rtplan {
+            input,
+            output,
+            plan,
+            image_set,
+        } => run_pinnacle_rtplan(input, output, plan, image_set),
+    }
+}
 
+fn run_pinnacle_ct(input: PathBuf, output: PathBuf, image_set: usize) -> ExitCode {
     let source = match pms_pinnacle::detect_source(&input) {
         Ok(source) => source,
         Err(error) => {
@@ -592,4 +615,312 @@ fn extract_trial_name(text: &str) -> Option<String> {
 /// Whether two points are identical within a small tolerance.
 fn same_point(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() < 1e-9)
+}
+
+fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -> ExitCode {
+    let source = match pms_pinnacle::detect_source(&input) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let image = match pms_pinnacle::read_image_set(source.patient_dir(), image_set) {
+        Ok(image) => image,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let plan_dir = source.patient_dir().join(format!("Plan_{plan}"));
+    if !plan_dir.is_dir() {
+        eprintln!("plan directory {} does not exist", plan_dir.display());
+        return ExitCode::from(1);
+    }
+
+    let trial_text = match pms_pinnacle::read_plan_text(&plan_dir, "plan.Trial") {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+    let points_text = match pms_pinnacle::read_plan_text(&plan_dir, "plan.Points") {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+    let roi_text = match pms_pinnacle::read_plan_text(&plan_dir, "plan.roi") {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+    let machine_text =
+        pms_pinnacle::read_plan_text(&plan_dir, "plan.Pinnacle.Machines").unwrap_or_default();
+
+    let trial = pms_pinnacle::parse_trial_file(&trial_text);
+    let pois = pms_pinnacle::parse_points_file(&points_text);
+    let rois = pms_pinnacle::parse_roi_file(&roi_text);
+    let machine = pms_pinnacle::parse_machine_file(&machine_text);
+
+    if trial.beams.is_empty() {
+        eprintln!("plan {plan} has no beams in plan.Trial");
+        return ExitCode::from(1);
+    }
+
+    // Isocenter = the plan's "iso" point of interest, mapped to DICOM mm.
+    let iso = pois
+        .iter()
+        .find(|poi| poi.name == "iso")
+        .map(|poi| pms_pinnacle::to_dicom_mm(poi.position))
+        .unwrap_or([0.0, 0.0, 0.0]);
+
+    // Reference identity from the image set.
+    let fallback_seed = input.display().to_string();
+    let frame_of_reference_uid = image
+        .image_info
+        .first()
+        .map(|e| e.frame_uid.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| pms_dicom::generate_dicom_series_uid("RTPLAN", &fallback_seed));
+    let study_instance_uid = image
+        .image_info
+        .first()
+        .map(|e| e.study_instance_uid.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| pms_dicom::generate_dicom_series_uid("RTPLAN", &fallback_seed));
+    let referenced_rtstruct_uid = image
+        .image_info
+        .first()
+        .map(|e| e.series_uid.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| pms_dicom::generate_dicom_series_uid("RTPLAN", &fallback_seed));
+
+    // Leaf geometry: default to the Edge 60-leaf layout when the machine file
+    // is absent.
+    let leaf_pairs: Vec<pms_dicom::LeafPair> = machine
+        .as_ref()
+        .map(|m| m.leaf_pairs.clone())
+        .filter(|pairs| !pairs.is_empty())
+        .unwrap_or_else(edge_mlc_leaf_pairs)
+        .into_iter()
+        .map(|leaf| pms_dicom::LeafPair {
+            center_position: leaf.y_center_cm,
+            width: leaf.width_cm,
+        })
+        .collect();
+
+    let sad_mm = machine
+        .as_ref()
+        .map(|m| m.sad_cm * 10.0)
+        .filter(|value| *value > 0.0)
+        .unwrap_or(1000.0);
+
+    // Prescription.
+    let prescription = trial.prescription.clone().unwrap_or_default();
+    let prescription_dose = if prescription.dose_cgy > 0.0 {
+        prescription.dose_cgy
+    } else {
+        100.0
+    };
+
+    let mut beams: Vec<pms_dicom::BeamInput> = Vec::new();
+    for (index, beam) in trial.beams.iter().enumerate() {
+        let mut control_points = Vec::new();
+        // Pinnacle control-point weights are per-segment increments; the
+        // writer sums and normalizes them back into cumulative meterset
+        // weights.
+        for cp in beam.control_points.iter() {
+            // DICOM MLCX is bank-major with reversed leaf order: the A (X1)
+            // bank is negated, the B (X2) bank is kept.
+            let mut raw_values = Vec::with_capacity(cp.mlc.len() * 2);
+            for pair in cp.mlc.iter().rev() {
+                raw_values.push(format_dicom_decimal_str(-pair.0));
+                raw_values.push(format_dicom_decimal_str(pair.1));
+            }
+
+            control_points.push(pms_dicom::ControlPointInput {
+                weight: cp.weight,
+                left_jaw_position: cp.left_jaw,
+                right_jaw_position: cp.right_jaw,
+                top_jaw_position: cp.top_jaw,
+                bottom_jaw_position: cp.bottom_jaw,
+                mlc_leaf_positions_raw: if raw_values.is_empty() {
+                    None
+                } else {
+                    Some(raw_values.join(","))
+                },
+                gantry: cp.gantry,
+                collimator: cp.collimator,
+                couch: cp.couch,
+                wedge_name: None,
+                wedge_angle: None,
+                wedge_orientation: None,
+                isocenter_position: None,
+                table_top_vertical_position: None,
+                table_top_longitudinal_position: None,
+                table_top_lateral_position: None,
+                table_top_pitch_angle: None,
+                table_top_roll_angle: None,
+                private_tags: Vec::new(),
+            });
+        }
+
+        beams.push(pms_dicom::BeamInput {
+            name: beam.name.clone(),
+            field_id: None,
+            beam_number: Some((index + 1) as i64),
+            beam_dose_value: None,
+            modality: beam.modality.clone(),
+            set_beam_type: beam.set_beam_type.clone(),
+            treatment_delivery_type: "TREATMENT".to_string(),
+            machine_name_and_version: beam.machine_name_and_version.clone(),
+            machine_energy_name: beam.machine_energy_name.clone(),
+            source_axis_distance_mm: Some(sad_mm),
+            ssd: sad_mm / 10.0,
+            dose_rate: None,
+            x_jaws: Some(true),
+            primary_dosimeter_unit: Some("MU".to_string()),
+            beam_description: None,
+            device_types: None,
+            private_tags: Vec::new(),
+            prescription_point_name: Some(beam.isocenter_name.clone()),
+            prescription_name: beam.prescription_name.clone(),
+            prescription_dose,
+            normalized_dose: 0.0,
+            monitor_units: if beam.mu > 0.0 { Some(beam.mu) } else { None },
+            gantry_is_ccw: None,
+            gantry_is_cw: None,
+            control_points,
+        });
+    }
+
+    let prepare_request = pms_dicom::PrepareRtPlanRequest {
+        patient_position: image.header.patient_position.clone(),
+        iso_center: iso.to_vec(),
+        _machine_name: None,
+        _machine_version_timestamp: None,
+        machine_type: machine.as_ref().map(|m| m.name.clone()),
+        leaf_pairs,
+        photon_energies: vec![pms_dicom::PhotonEnergy {
+            name: "6MV".to_string(),
+            dose_per_mu_at_calibration: 1.0,
+        }],
+        prescriptions: vec![pms_dicom::Prescription {
+            name: prescription.name.clone(),
+            number_of_fractions: if prescription.fractions > 0.0 {
+                prescription.fractions
+            } else {
+                1.0
+            },
+            dose_value: Some(prescription_dose / 100.0),
+            dose_volume: Some(100.0),
+            dose_absolute_volume: Some(0.0),
+            prescription_type: Some("DoseAtVolume".to_string()),
+            relative_prescription_level: Some(1.0),
+            referenced_roi_number: rois
+                .iter()
+                .position(|roi| roi.name == prescription.roi_name)
+                .map(|index| (index + 1) as i64),
+        }],
+        dose_reference_points: Vec::new(),
+        points: pois
+            .iter()
+            .map(|poi| pms_dicom::PointEntry {
+                name: poi.name.clone(),
+                refpoint: pms_pinnacle::to_dicom_mm(poi.position).to_vec(),
+            })
+            .collect(),
+        beams,
+    };
+
+    let (date, time) = parse_series_datetime(
+        &image
+            .header
+            .raw
+            .get("SeriesDateTime")
+            .cloned()
+            .unwrap_or_default(),
+    );
+
+    let request = pms_dicom::WriteRtPlanRequest {
+        output_file: output.to_string_lossy().to_string(),
+        plan_instance_uid: pms_dicom::generate_dicom_series_uid("RTPLAN", &fallback_seed),
+        struct_instance_uid: referenced_rtstruct_uid.clone(),
+        instance_creation_date: date.clone(),
+        study_date: date.clone(),
+        study_time: time.clone(),
+        rtplan_date: String::new(),
+        rtplan_time: String::new(),
+        operators_name: String::new(),
+        approval_status: String::new(),
+        rtplan_intent: String::new(),
+        software_versions: vec![env!("CARGO_PKG_VERSION").to_string()],
+        physicians_of_record: String::new(),
+        patient_name: image.header.patient_name.clone(),
+        patient_id: image.header.patient_id.clone(),
+        patient_birth_date: String::new(),
+        patient_sex: String::new(),
+        study_id: String::new(),
+        study_instance_uid,
+        frame_of_reference_uid,
+        rtplan_label: format!("{}.0", trial.name),
+        rtplan_name: trial.name.clone(),
+        rtplan_description: String::new(),
+        prepare_request,
+    };
+
+    if let Err(error) = pms_dicom::export_rtplan(&request) {
+        eprintln!("failed to write RTPLAN: {error}");
+        return ExitCode::from(1);
+    }
+
+    println!(
+        "wrote RTPLAN '{}' with {} beams to {}",
+        trial.name,
+        trial.beams.len(),
+        output.display()
+    );
+    ExitCode::SUCCESS
+}
+
+/// Default Varian Edge 60-leaf MLC geometry: outer leaves 0.5 cm wide, central
+/// 32 leaves 0.25 cm wide.
+fn edge_mlc_leaf_pairs() -> Vec<pms_pinnacle::LeafPairGeometry> {
+    let mut pairs = Vec::new();
+    let mut y = -10.75;
+    for index in 0..60 {
+        let width = if (14..=45).contains(&index) {
+            0.25
+        } else {
+            0.5
+        };
+        pairs.push(pms_pinnacle::LeafPairGeometry {
+            y_center_cm: y,
+            width_cm: width,
+        });
+        y += width / 2.0;
+        if index < 59 {
+            let next_width = if (14..=44).contains(&index) {
+                0.25
+            } else {
+                0.5
+            };
+            y += next_width / 2.0;
+        }
+    }
+    pairs
+}
+
+fn format_dicom_decimal_str(value: f64) -> String {
+    format!("{:.6}", value)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
 }
