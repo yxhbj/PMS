@@ -82,6 +82,10 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   「选文件夹」按钮，输出目录带「浏览」按钮；均调用操作系统原生对话框
   （Windows 的 IFileDialog 文件/文件夹选择器，经 `rfd` crate），选择后自动
   回填对应输入框。
+- ✅ 已完成：添加任务表单按 TPS 类型动态显示源路径——先选 TPS，再按类型显示
+  所需输入：Eclipse 为「数据库路径 + 数据路径」两个文件夹；RayStation 为
+  单个 `.rsbak` 文件；Monaco/TOMO/VenusX 为单个目录；Pinnacle/TaiChi 支持
+  文件或文件夹。Eclipse 的 `--data`（FileData 根目录）覆盖快照声明的根目录。
 - ⏳ 待实现：PMS 完整医学影像查看器的 3D / 等剂量线 / 剂量云等高级视图
   （`DicomViewer.vue` 约 8900 行，需移植其原生查看器 handler）。
 
