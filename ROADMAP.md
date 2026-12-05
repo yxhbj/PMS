@@ -50,11 +50,11 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - ⏳ 待实现：各 reader 到 DICOM 的转换编排（原 `pms-convert` 依赖 Viewer，
   需重写编排层后接入）。
 
-### P6（可选）— 图形界面（简化版）
+### P6（进行中）— 浏览与图形界面
 
-- 轻量 GUI（Tauri 或 Nuxt 3 Web）。
-- 转换任务界面**仅保留「选择数据源 → 转换」**，去除筛选、队列筛选等
-  复杂交互功能。
+- ✅ 已完成：DRR 独立重实现（`pms-drr` crate：CT 体读入 + 射线投射 +
+  三线性插值，`pms drr` 输出 16-bit PGM）。
+- ⏳ 待实现：BEV（铅门/MLC 投影）、轻量 GUI（Tauri 或 Nuxt 3 Web）。
 
 ## 明确不做
 

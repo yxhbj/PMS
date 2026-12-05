@@ -46,6 +46,24 @@ enum Command {
         #[command(subcommand)]
         command: PinnacleCommand,
     },
+    /// Compute a digitally reconstructed radiograph (DRR) from a CT series.
+    Drr {
+        /// Directory containing the CT DICOM slices.
+        #[arg(long, short = 'i')]
+        input: PathBuf,
+        /// Output 16-bit PGM image file.
+        #[arg(long, short = 'o')]
+        output: PathBuf,
+        /// Gantry angle in degrees.
+        #[arg(long, default_value_t = 0.0)]
+        gantry: f64,
+        /// Image width in pixels.
+        #[arg(long, default_value_t = 256)]
+        width: u32,
+        /// Image height in pixels.
+        #[arg(long, default_value_t = 256)]
+        height: u32,
+    },
 }
 
 #[derive(Subcommand)]
@@ -174,6 +192,13 @@ fn main() -> ExitCode {
             image_set,
         } => run_convert(input, output, plan, image_set),
         Command::Pinnacle { command } => run_pinnacle(command),
+        Command::Drr {
+            input,
+            output,
+            gantry,
+            width,
+            height,
+        } => run_drr(input, output, gantry, width, height),
     }
 }
 
@@ -324,6 +349,69 @@ fn run_pinnacle(command: PinnacleCommand) -> ExitCode {
             image_set,
         } => run_pinnacle_rtdose(input, output, plan, image_set),
     }
+}
+
+/// Computes a DRR from a DICOM CT series and writes a 16-bit PGM image.
+fn run_drr(input: PathBuf, output: PathBuf, gantry: f64, width: u32, height: u32) -> ExitCode {
+    let volume = match pms_drr::read_ct_series(&input) {
+        Ok(volume) => volume,
+        Err(error) => {
+            eprintln!("failed to read CT series {}: {error}", input.display());
+            return ExitCode::from(1);
+        }
+    };
+
+    let mut params = pms_drr::DrrParams::for_volume(&volume);
+    params.gantry_angle_deg = gantry;
+    params.width = width;
+    params.height = height;
+
+    let drr = pms_drr::compute_drr(&volume, &params);
+
+    if let Err(error) = write_pgm16(&output, width, height, &drr) {
+        eprintln!("failed to write {}: {error}", output.display());
+        return ExitCode::from(1);
+    }
+
+    println!(
+        "wrote {}x{} DRR (gantry {gantry} deg) from {} CT slices to {}",
+        width,
+        height,
+        volume.slices,
+        output.display()
+    );
+    ExitCode::SUCCESS
+}
+
+/// Writes a big-endian 16-bit P5 PGM, scaling `values` to `[0, 65535]`.
+fn write_pgm16(
+    path: &std::path::Path,
+    width: u32,
+    height: u32,
+    values: &[f32],
+) -> Result<(), String> {
+    let (min, max) = values
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(*v), hi.max(*v))
+        });
+
+    let mut bytes = Vec::with_capacity(16 + values.len() * 2);
+    bytes.extend_from_slice(format!("P5\n{width} {height}\n65535\n").as_bytes());
+
+    if max > min {
+        let scale = 65535.0 / (max - min);
+        for value in values {
+            let gray = ((value - min) * scale).round().clamp(0.0, 65535.0) as u16;
+            bytes.extend_from_slice(&gray.to_be_bytes());
+        }
+    } else {
+        for _ in values {
+            bytes.extend_from_slice(&0u16.to_be_bytes());
+        }
+    }
+
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
 /// Runs the full Pinnacle conversion chain (CT, RTSTRUCT, RTPLAN, RTDOSE).

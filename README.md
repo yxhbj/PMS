@@ -155,6 +155,17 @@ pms pinnacle rtdose --input <patient-dir> --output rtdose.dcm --plan 0
 `plan.Trial.binary.*` 剂量体（big-endian f32，cGy/MU），按 `Σ(剂量×MU)×
 分次数` 累加为总剂量并写出 RTDOSE。
 
+## DRR / 数字重建影像
+
+从 CT 序列生成数字重建影像（DRR，16-bit PGM）：
+
+```bash
+pms drr --input <CT 目录> --output drr.pgm --gantry 90 --width 256 --height 256
+```
+
+DRR 由 `pms-drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转矩阵），
+不复制 PMS 的 viewer 实现。
+
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
 "接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
@@ -177,8 +188,9 @@ pms dvh from-dicom --dose rtdose.dcm --structure rtstruct.dcm --roi GTV --roi "S
 | P1 | `pms-core` / `pms-dicom` 复用落地 | ✅ |
 | P2 | `pms-dvh` 独立 DVH 提取 | ✅ |
 | P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
-| P4 | `pms convert`：TPS → DICOM RT 主链 | ✅ Pinnacle 全链路 | 
+| P4 | `pms convert`：TPS → DICOM RT 主链 | ✅ Pinnacle 全链路 |
 | P5 | 其余 TPS reader（迁移保持不变） | ✅ 6 reader 已迁移 |
+| P6 | BEV / DRR / GUI（独立重实现） | 🔶 DRR 已实现 |
 
 详见 [ROADMAP.md](ROADMAP.md)。
 

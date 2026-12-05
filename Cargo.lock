@@ -1031,6 +1031,7 @@ dependencies = [
  "dicom-dictionary-std",
  "dicom-object",
  "pms-dicom",
+ "pms-drr",
  "pms-dvh",
  "pms-pinnacle",
  "serde",
@@ -1057,6 +1058,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "pms-drr"
+version = "0.1.0"
+dependencies = [
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "rayon",
 ]
 
 [[package]]
