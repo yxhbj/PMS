@@ -93,6 +93,12 @@ pms dvh extract --input plan.json --format json --out dvh.json
 pms dvh extract --input plan.json --format csv --out dvh.csv
 ```
 
+仓库内有一个可运行的示例：[examples/dvh-sample.json](examples/dvh-sample.json)：
+
+```bash
+cargo run -q -p pms-cli -- dvh extract --input examples/dvh-sample.json
+```
+
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
 "接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
