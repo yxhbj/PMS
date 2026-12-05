@@ -15,6 +15,7 @@ dicom-dictionary-std = "0.8"
 dicom-object = "0.8"
 pms-dvh = { path = "../pms-dvh" }
 pms-drr = { path = "../pms-drr" }
+pms-bev = { path = "../pms-bev" }
 pms-pinnacle = { path = "../pms-pinnacle" }
 pms-dicom = { path = "../pms-dicom" }
 serde = { version = "1", features = ["derive"] }

@@ -52,9 +52,10 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 
 ### P6（进行中）— 浏览与图形界面
 
-- ✅ 已完成：DRR 独立重实现（`pms-drr` crate：CT 体读入 + 射线投射 +
-  三线性插值，`pms drr` 输出 16-bit PGM）。
-- ⏳ 待实现：BEV（铅门/MLC 投影）、轻量 GUI（Tauri 或 Nuxt 3 Web）。
+- ✅ 已完成：DRR 独立重实现（`pms-drr`：CT 体读入 + 射线投射 + 三线性插值，
+  `pms drr` 输出 16-bit PGM）；BEV 独立重实现（`pms-bev`：RTPLAN 铅门/MLC
+  孔径投影，`pms bev` 输出 JSON）。
+- ⏳ 待实现：轻量 GUI（Tauri 或 Nuxt 3 Web）。
 
 ## 明确不做
 

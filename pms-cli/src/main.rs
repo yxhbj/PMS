@@ -64,6 +64,18 @@ enum Command {
         #[arg(long, default_value_t = 256)]
         height: u32,
     },
+    /// Compute a beam's-eye-view (BEV) aperture from a DICOM RT Plan.
+    Bev {
+        /// DICOM RT Plan file.
+        #[arg(long, short = 'i')]
+        input: PathBuf,
+        /// Beam number to extract.
+        #[arg(long, default_value_t = 1)]
+        beam: usize,
+        /// Output JSON file (defaults to stdout).
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -199,6 +211,11 @@ fn main() -> ExitCode {
             width,
             height,
         } => run_drr(input, output, gantry, width, height),
+        Command::Bev {
+            input,
+            beam,
+            output,
+        } => run_bev(input, beam, output),
     }
 }
 
@@ -380,6 +397,41 @@ fn run_drr(input: PathBuf, output: PathBuf, gantry: f64, width: u32, height: u32
         volume.slices,
         output.display()
     );
+    ExitCode::SUCCESS
+}
+
+/// Computes a BEV aperture from a DICOM RT Plan and prints it as JSON.
+fn run_bev(input: PathBuf, beam: usize, output: Option<PathBuf>) -> ExitCode {
+    let aperture = match pms_bev::compute_bev(&input, beam) {
+        Ok(aperture) => aperture,
+        Err(error) => {
+            eprintln!("failed to compute BEV for {}: {error}", input.display());
+            return ExitCode::from(1);
+        }
+    };
+
+    let rendered = match serde_json::to_string_pretty(&aperture) {
+        Ok(json) => json,
+        Err(error) => {
+            eprintln!("failed to encode BEV output: {error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    match output {
+        Some(path) => {
+            if let Err(error) = fs::write(&path, rendered) {
+                eprintln!("failed to write {}: {error}", path.display());
+                return ExitCode::from(1);
+            }
+        }
+        None => {
+            let mut stdout = io::stdout().lock();
+            if stdout.write_all(rendered.as_bytes()).is_err() || stdout.write_all(b"\n").is_err() {
+                return ExitCode::from(1);
+            }
+        }
+    }
     ExitCode::SUCCESS
 }
 

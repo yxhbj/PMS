@@ -6,6 +6,7 @@ members = [
     "pms-dvh",
     "pms-pinnacle",
     "pms-drr",
+    "pms-bev",
     "pms-zip",
     "pms-raystation",
     "pms-monaco",

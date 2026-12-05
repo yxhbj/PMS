@@ -166,6 +166,17 @@ pms drr --input <CT 目录> --output drr.pgm --gantry 90 --width 256 --height 25
 DRR 由 `pms-drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转矩阵），
 不复制 PMS 的 viewer 实现。
 
+## BEV / 束眼视图
+
+从 RTPLAN 提取射束的束眼视图孔径（铅门 + MLC 叶矩形）：
+
+```bash
+pms bev --input rtplan.dcm --beam 1
+```
+
+BEV 由 `pms-bev` crate 独立实现（bank-major MLC 拆分 + 铅门/MLC 投影），
+不复制 PMS 的 viewer 实现。
+
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
 "接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
@@ -190,7 +201,7 @@ pms dvh from-dicom --dose rtdose.dcm --structure rtstruct.dcm --roi GTV --roi "S
 | P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
 | P4 | `pms convert`：TPS → DICOM RT 主链 | ✅ Pinnacle 全链路 |
 | P5 | 其余 TPS reader（迁移保持不变） | ✅ 6 reader 已迁移 |
-| P6 | BEV / DRR / GUI（独立重实现） | 🔶 DRR 已实现 |
+| P6 | BEV / DRR / GUI（独立重实现） | 🔶 DRR + BEV 已实现 |
 
 详见 [ROADMAP.md](ROADMAP.md)。
 
