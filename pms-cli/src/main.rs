@@ -87,7 +87,7 @@ enum Command {
         /// Target TPS; no auto-detection, choose the matching source format.
         #[arg(long)]
         tps: TpsChoice,
-        /// TaiChi source model UID (required for TaiChi conversion).
+        /// TaiChi source model UID; auto-selected when the source has one model.
         #[arg(long)]
         plan_id: Option<String>,
     },
