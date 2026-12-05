@@ -75,8 +75,8 @@ enum Command {
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
     },
-    /// Convert a non-Pinnacle TPS source (Eclipse, Monaco, TOMO, TaiChi, VenusX)
-    /// to DICOM RT. RayStation requires its own per-plan pipeline.
+    /// Convert a non-Pinnacle TPS source (Eclipse, Monaco, TOMO, TaiChi, VenusX,
+    /// RayStation) to DICOM RT.
     ConvertTps {
         /// Source directory or archive for the selected TPS.
         #[arg(long, short = 'i')]
@@ -100,6 +100,7 @@ enum TpsChoice {
     Tomo,
     Taichi,
     Venusx,
+    Raystation,
 }
 
 #[derive(Subcommand)]
@@ -217,7 +218,24 @@ struct JsonOutput {
     results: Vec<pms_dvh::DvhResult>,
 }
 
+fn redirect_temp_if_needed() {
+    let temp = std::env::temp_dir();
+    let probe = temp.join(format!("pms-probe-{}.tmp", std::process::id()));
+    if fs::write(&probe, b"ok").is_ok() {
+        let _ = fs::remove_file(&probe);
+        return;
+    }
+    let fallback = std::env::current_dir()
+        .map(|dir| dir.join(".pms-tmp"))
+        .unwrap_or_else(|_| PathBuf::from(".pms-tmp"));
+    if fs::create_dir_all(&fallback).is_ok() {
+        std::env::set_var("TMP", &fallback);
+        std::env::set_var("TEMP", &fallback);
+    }
+}
+
 fn main() -> ExitCode {
+    redirect_temp_if_needed();
     let cli = Cli::parse();
     match cli.command {
         Command::Dvh { command } => run_dvh(command),
@@ -586,6 +604,12 @@ fn run_convert_tps(
         return status;
     }
 
+    if matches!(tps, TpsChoice::Raystation) {
+        let status = run_convert_raystation(&source_root, &output, &options);
+        cleanup_extracted(extracted, &source_root);
+        return status;
+    }
+
     let result = match tps {
         TpsChoice::Eclipse => pms_convert::eclipse_export::export_eclipse_archive(
             &source_root,
@@ -611,7 +635,9 @@ fn run_convert_tps(
             &options,
             &progress,
         ),
-        TpsChoice::Taichi => unreachable!("TaiChi is dispatched before this match"),
+        TpsChoice::Taichi | TpsChoice::Raystation => {
+            unreachable!("TaiChi and RayStation are dispatched before this match")
+        }
     };
 
     cleanup_extracted(extracted, &source_root);
@@ -808,6 +834,199 @@ fn run_convert_taichi(
     }
 }
 
+fn run_convert_raystation(
+    source: &Path,
+    output: &Path,
+    options: &pms_convert::ExportOptions,
+) -> ExitCode {
+    let _ = options;
+    let context = match pms_convert::RayStationPatientContext::load(source) {
+        Ok(context) => context,
+        Err(error) => {
+            eprintln!("RayStation conversion failed: {error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    if let Err(error) = pms_convert::write_raystation_export_summary(output, &context) {
+        eprintln!("[pms] summary: {error}");
+    }
+
+    let mut exported_image_sets: Vec<String> = Vec::new();
+    for image in &context.images {
+        if !image.image_stack.has_dicom_dataset_payload || !image.image_stack.has_pixel_data_payload
+        {
+            eprintln!(
+                "[pms] skipping image set {}: missing DICOM dataset or pixel payload",
+                image.image_set_id
+            );
+            continue;
+        }
+        match pms_convert::raystation_image::export_raystation_image_set(
+            context.case.patient_dir(),
+            &image.image_stack,
+            &image.export_input,
+            context.patient_meta(),
+            output,
+        ) {
+            Ok(result) => {
+                eprintln!(
+                    "[pms] RayStation image set {} -> {} slices",
+                    image.image_set_id,
+                    result.output_files.len()
+                );
+                exported_image_sets.push(image.image_set_id.clone());
+            }
+            Err(error) => eprintln!("[pms] image set {} failed: {error}", image.image_set_id),
+        }
+    }
+
+    let mut exported_rtstruct_plan_ids: Vec<String> = Vec::new();
+    for plan in &context.plans {
+        let Some(primary_image) = context
+            .images
+            .iter()
+            .find(|image| image.image_set_id == plan.primary_image_set_id)
+        else {
+            eprintln!(
+                "[pms] RTSTRUCT skip {}: primary image {} missing",
+                plan.export_input.plan_name, plan.primary_image_set_id
+            );
+            continue;
+        };
+        if !exported_image_sets
+            .iter()
+            .any(|id| id == &plan.primary_image_set_id)
+        {
+            eprintln!(
+                "[pms] RTSTRUCT skip {}: primary image was not written",
+                plan.export_input.plan_name
+            );
+            continue;
+        }
+        if !pms_convert::raystation_rtstruct_blockers(plan, Some(primary_image)).is_empty() {
+            eprintln!(
+                "[pms] RTSTRUCT skip {}: source blockers",
+                plan.export_input.plan_name
+            );
+            continue;
+        }
+        match pms_convert::raystation_rtstruct_export::export_raystation_rtstruct_for_plan(
+            &context,
+            plan,
+            primary_image,
+            output,
+        ) {
+            Ok(path) => {
+                eprintln!("[pms] RTSTRUCT {path}");
+                exported_rtstruct_plan_ids.push(plan.plan_id.clone());
+            }
+            Err(error) => eprintln!(
+                "[pms] RTSTRUCT {} failed: {error}",
+                plan.export_input.plan_name
+            ),
+        }
+    }
+
+    let mut exported_rtplan_plan_ids: Vec<String> = Vec::new();
+    for plan in &context.plans {
+        if !exported_rtstruct_plan_ids.contains(&plan.plan_id) {
+            eprintln!(
+                "[pms] RTPLAN skip {}: referenced RTSTRUCT was not written",
+                plan.export_input.plan_name
+            );
+            continue;
+        }
+        match context.build_plan_rtplan_export_request(&plan.plan_id, output) {
+            Ok(Some(request)) => match pms_dicom::export_rtplan(&request.write_request) {
+                Ok(response) if response.beam_count > 0 => {
+                    eprintln!("[pms] RTPLAN {} beams", response.beam_count);
+                    exported_rtplan_plan_ids.push(plan.plan_id.clone());
+                }
+                Ok(_) => eprintln!("[pms] RTPLAN {}: zero beams", plan.export_input.plan_name),
+                Err(error) => eprintln!(
+                    "[pms] RTPLAN {} failed: {error}",
+                    plan.export_input.plan_name
+                ),
+            },
+            Ok(None) => eprintln!("[pms] RTPLAN skip {}", plan.export_input.plan_name),
+            Err(error) => eprintln!(
+                "[pms] RTPLAN {} failed: {error}",
+                plan.export_input.plan_name
+            ),
+        }
+    }
+
+    let mut dose_count = 0;
+    for plan in &context.plans {
+        if !exported_rtplan_plan_ids.contains(&plan.plan_id) {
+            continue;
+        }
+        match context.build_plan_rtdose_export_request(&plan.plan_id, output) {
+            Ok(Some(request)) => {
+                match pms_convert::export_preordered_rtdose_f64(
+                    &request.write_request,
+                    &request.preordered_values_f64,
+                ) {
+                    Ok(response) if response.has_output => {
+                        eprintln!("[pms] RTDOSE");
+                        dose_count += 1;
+                    }
+                    Ok(_) => eprintln!("[pms] RTDOSE {}: no output", plan.export_input.plan_name),
+                    Err(error) => eprintln!(
+                        "[pms] RTDOSE {} failed: {error}",
+                        plan.export_input.plan_name
+                    ),
+                }
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "[pms] RTDOSE {} failed: {error}",
+                plan.export_input.plan_name
+            ),
+        }
+        let fraction_requests =
+            match context.build_plan_fraction_rtdose_export_requests(&plan.plan_id, output) {
+                Ok(requests) => requests,
+                Err(error) => {
+                    eprintln!(
+                        "[pms] fraction RTDOSE {} failed: {error}",
+                        plan.export_input.plan_name
+                    );
+                    continue;
+                }
+            };
+        for request in fraction_requests {
+            match pms_convert::export_preordered_rtdose_f64(
+                &request.write_request,
+                &request.preordered_values_f64,
+            ) {
+                Ok(response) if response.has_output => dose_count += 1,
+                Ok(_) => eprintln!(
+                    "[pms] fraction RTDOSE {}: no output",
+                    plan.export_input.plan_name
+                ),
+                Err(error) => eprintln!(
+                    "[pms] fraction RTDOSE {} failed: {error}",
+                    plan.export_input.plan_name
+                ),
+            }
+        }
+    }
+
+    if exported_image_sets.is_empty()
+        && exported_rtstruct_plan_ids.is_empty()
+        && exported_rtplan_plan_ids.is_empty()
+        && dose_count == 0
+    {
+        eprintln!("RayStation conversion produced no output");
+        return ExitCode::from(1);
+    }
+
+    println!("converted RayStation source to {}", output.display());
+    ExitCode::SUCCESS
+}
+
 fn tps_label(tps: TpsChoice) -> &'static str {
     match tps {
         TpsChoice::Eclipse => "Eclipse",
@@ -815,6 +1034,7 @@ fn tps_label(tps: TpsChoice) -> &'static str {
         TpsChoice::Tomo => "TOMO",
         TpsChoice::Taichi => "TaiChi",
         TpsChoice::Venusx => "VenusX",
+        TpsChoice::Raystation => "RayStation",
     }
 }
 

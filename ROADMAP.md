@@ -55,15 +55,17 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   精简 `dose.rs` / `options.rs` / `lib.rs`，保留其余 TPS 编排
   （149 个测试通过，clippy / fmt 全绿）。
 - ✅ 已完成：`pms-cli convert-tps` 命令接入 `pms-convert`，按
-  `--tps eclipse|monaco|tomo|taichi|venusx` 选择数据源转换（简化的
-  转换入口，无筛选/服务器）。支持 `.zip` 源自动解包，TaiChi 自动定位
-  患者目录并自动发现/列出源模型（`--plan-id` 或单模型自动选择）。
-  TOMO 已用真实样本端到端验证（622 个 DICOM，status=success）；TaiChi
-  已用真实样本端到端验证（115 个 DICOM，从 zip 自动解包 + 模型选择）。
-- ⏳ 待实现：Eclipse / Monaco / VenusX 的原始源格式接入（其测试数据为
-  官方 DICOM 基线或 `.bak` 容器，未提供 snapshot+FileData / 原生计划文件
-  等可转换源）；以及 RayStation 的按计划多步编排 CLI（其导出无单一入口，
-  需逐计划串联 CT/RTSTRUCT/RTPLAN/RTDOSE）。
+  `--tps eclipse|monaco|tomo|taichi|venusx|raystation` 选择数据源转换
+  （简化的转换入口，无筛选/服务器）。支持 `.zip` 源自动解包，TaiChi 自动
+  定位患者目录并自动发现/列出源模型（`--plan-id` 或单模型自动选择），
+  并内置共享 Temp 目录不可写时的进程级 TMP/TEMP 回退。
+  已用真实样本端到端验证：TOMO（622 个 DICOM，status=success）、
+  TaiChi（115 个 DICOM，从 zip 自动解包 + 模型选择）、
+  RayStation（121 个 DICOM：107 CT + 5 RTSTRUCT + 5 RTPLAN + 4 RTDOSE，
+  从 .rsbak 按计划多步编排）。
+- ⏳ 待实现：Eclipse / Monaco / VenusX 的原始源格式接入——测试数据中它们
+  是官方 DICOM 基线或 `.bak` 容器，未提供可转换的 snapshot+FileData /
+  原生计划文件等源。
 
 ### P6（进行中）— 浏览与图形界面
 
