@@ -99,11 +99,22 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 
 ## 分发与代码签名
 
-- 开源分发采用**源码方式**：后端 `cargo build`（或 `cargo run serve`），前端
-  `npm run build`。不随仓库携带预编译 `pms.exe`，因此**无需代码签名**——
-  Windows SmartScreen 仅对“从网络下载的未签名 exe”弹提示，源码本地构建不受影响。
-- 若将来需要发布预编译 exe / 安装包，再考虑签名（或让用户自建）。
-- 暂不把后端从 Rust 迁移到 Node/TypeScript：迁移能避免“自有 exe”，但需重写
-  全部 Rust crate（Pinnacle Cliff 解析、BEV/DRR/DVH、DICOM 读写、其它 TPS 编排），
-  且 RayStation 的 SQLite 读取等仍需原生 addon；Rust 源码分发已可同样免签名。
+- 目标：**纯 Node.js 实现**，不产生自有 exe、不依赖原生 addon。用户用官方
+  签名的 `node.exe` 运行，因此**无需代码签名**（SmartScreen 只对“下载后启动
+  的未签名 exe”弹提示）。
+- 过渡期：Rust 算法以 **N-API addon**（`pms-napi` → `pms_napi.node`，cdylib，
+  非 exe）形式供 Node 调用，保证在纯 JS 端口完成前系统可运行。
+- 不再以 `pms.exe`/CLI 作为交付入口；入口统一为 `node server.js`。
+
+## Node.js 移植（进行中）
+
+- `pms-ts/`：无依赖的 ESM 端口，`node --test` 跑测试。
+- ✅ 已完成：`pms-dvh` → `src/dvh/`（剂量网格几何、奇偶扫描线轮廓栅格化、
+  DVH 曲线与 D98/D95/D50/D2/EUD，7/7 测试与 Rust 一致）。
+- ⏳ 待移植（按依赖顺序）：
+  1. DICOM 读写（CT/RTSTRUCT/RTPLAN/RTDOSE 对象编码）——其余模块的地基；
+  2. Pinnacle Cliff 解析（tar / 患者目录 → CT/RS/RT/DR 中间结构）；
+  3. BEV / DRR 计算、CT 切片渲染（含剂量着色 + 轮廓叠加）；
+  4. 其它 TPS 读取（Eclipse/Monaco/TOMO/TaiChi/VenusX/RayStation 编排）。
+- 每移植一个模块：用 Rust 版本输出做对拍，并保留同语义测试。
 
