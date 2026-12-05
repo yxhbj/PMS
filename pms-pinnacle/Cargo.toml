@@ -1,0 +1,9 @@
+[package]
+name = "pms-pinnacle"
+version = "0.1.0"
+edition = "2021"
+description = "Clean-room Pinnacle (Cliff) source reader: image sets and plan inventory"
+
+[dependencies]
+tar = "0.4"
+tempfile = "3"

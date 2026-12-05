@@ -4,5 +4,6 @@ members = [
     "pms-core",
     "pms-dicom",
     "pms-dvh",
+    "pms-pinnacle",
     "pms-cli",
 ]

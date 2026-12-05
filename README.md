@@ -28,10 +28,11 @@ BEV/DRR/DVH 计算技术进行**独立重写**，不复制其实现。
 ## Repository layout / 目录结构
 
 ```text
-pms-core/   厂商中立领域模型（patient / geometry / rtplan_input）
-pms-dicom/  DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
-pms-dvh/    DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
-pms-cli/    pms 命令行入口
+pms-core/      厂商中立领域模型（patient / geometry / rtplan_input）
+pms-dicom/     DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
+pms-dvh/       DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
+pms-pinnacle/  Pinnacle（Cliff）clean-room 解析：图像集 + 计划清单
+pms-cli/       pms 命令行入口
 ```
 
 依赖方向（硬规则）：
@@ -40,7 +41,8 @@ pms-cli/    pms 命令行入口
 pms-core         ← 所有其它 crate 的底层模型
 pms-dicom  → pms-core
 pms-dvh    → （独立，不依赖 DICOM 写出）
-pms-cli    → pms-dvh
+pms-pinnacle → （独立 reader，不依赖 DICOM 写出）
+pms-cli    → pms-dvh / pms-pinnacle / pms-dicom
 ```
 
 `pms-dvh` 只消费"剂量网格 + ROI 轮廓"这一中性输入，不绑定任何 TPS reader，
@@ -99,6 +101,22 @@ pms dvh extract --input plan.json --format csv --out dvh.csv
 cargo run -q -p pms-cli -- dvh extract --input examples/dvh-sample.json
 ```
 
+## Pinnacle CT conversion / Pinnacle CT 转换
+
+PMS 只读取**本地** Pinnacle 数据（`.tar` 归档或裸患者文件夹），不连接服务器。
+将规划 CT（`ImageSet_0`）转为 DICOM CT：
+
+```bash
+# 裸患者文件夹（含 ImageSet_0.header / ImageSet_0.img）
+pms pinnacle ct --input <patient-dir> --output <outdir>
+
+# .tar 归档（自动解包到临时目录）
+pms pinnacle ct --input <archive.tar> --output <outdir>
+```
+
+该命令解析 `ImageSet_*.header`（几何）、`ImageSet_*.ImageInfo`（精确层位置）
+与 `ImageSet_*.img`（像素体数据），按 DICOM LPS 坐标写出 CT 序列。
+
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
 "接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
@@ -110,7 +128,7 @@ DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网
 | P0 | 仓库 + workspace + CI | ✅ |
 | P1 | `pms-core` / `pms-dicom` 复用落地 | ✅ |
 | P2 | `pms-dvh` 独立 DVH 提取 | ✅ |
-| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | 待实现 |
+| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | 🔶 CT 已实现并验证 |
 | P4 | `pms convert`：TPS → DICOM RT 主链 | 待实现 |
 | P5 | 其余 TPS reader（迁移保持不变） | 待实现 |
 
