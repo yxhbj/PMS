@@ -6,11 +6,11 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 ## 已完成（P0–P2 + P3 部分）
 
 - **P0**：Cargo workspace、CI（fmt / clippy / test）。
-- **P1**：`pms-core`（领域模型）与 `pms-dicom`（DICOM 写出器）从 PMS 的
+- **P1**：`common`（领域模型）与 `dicom`（DICOM 写出器）从 PMS 的
   厂商中立部分迁移并更名，去除 Pinnacle reader 与备份相关依赖。
-- **P2**：`pms-dvh` 独立实现 DVH 提取（标准 ICRU 83 / TG-166 定义），
-  `pms-cli dvh extract` 可运行。
-- **P3（Pinnacle 全链路已实现）**：`pms-pinnacle` clean-room reader 已实现
+- **P2**：`dvh` 独立实现 DVH 提取（标准 ICRU 83 / TG-166 定义），
+  `cli dvh extract` 可运行。
+- **P3（Pinnacle 全链路已实现）**：`pinnacle` clean-room reader 已实现
   `ImageSet_*`（CT）、`plan.roi`/`plan.Points`（RTSTRUCT）、
   `plan.Trial`/`plan.Pinnacle.Machines`（RTPLAN）、`plan.Trial.binary.*`
   （RTDOSE）解析与写出。已用真实样本（18159.1.tar）与官方导出配对验证：
@@ -44,17 +44,17 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 ### P5 — 其余 TPS reader（迁移，保持不变）
 
 - ✅ 已完成：RayStation / Monaco / TOMO / Eclipse / TaiChi / Venus 六个
-  reader 从 PMS 迁移为 `pms-raystation` / `pms-monaco` / `pms-tomo` /
-  `pms-eclipse` / `pms-taichi` / `pms-venusx`，依赖 `pms-core` / `pms-zip`，
+  reader 从 PMS 迁移为 `raystation` / `monaco` / `tomo` /
+  `eclipse` / `taichi` / `venusx`，依赖 `common` / `archive`，
   逻辑保持不变（含原测试套件）。
-- ✅ 已完成：`pms-validate`（DICOM RT 输出校验 + PHI 匿名化）独立重实现，
+- ✅ 已完成：`validate`（DICOM RT 输出校验 + PHI 匿名化）独立重实现，
   作为转换编排层的依赖基础。
-- ✅ 已完成：`pms-convert` 迁移并剥离 Pinnacle 专用代码——删除 8 个
+- ✅ 已完成：`convert` 迁移并剥离 Pinnacle 专用代码——删除 8 个
   `pinnacle_*.rs` 模块与 `manifest.rs` / `plan_geometry.rs`（Cliff 解析），
   从 `export_context.rs` 移除 `PinnaclePatientContext` 层级与辅助函数，
   精简 `dose.rs` / `options.rs` / `lib.rs`，保留其余 TPS 编排
   （149 个测试通过，clippy / fmt 全绿）。
-- ✅ 已完成：`pms-cli convert-tps` 命令接入 `pms-convert`，按
+- ✅ 已完成：`cli convert-tps` 命令接入 `convert`，按
   `--tps eclipse|monaco|tomo|taichi|venusx|raystation` 选择数据源转换
   （简化的转换入口，无筛选/服务器）。支持 `.zip` 源自动解包，TaiChi 自动
   定位患者目录并自动发现/列出源模型（`--plan-id` 或单模型自动选择），
@@ -69,8 +69,8 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 
 ### P6（进行中）— 浏览与图形界面
 
-- ✅ 已完成：DRR 独立重实现（`pms-drr`：CT 体读入 + 射线投射 + 三线性插值）；
-  BEV 独立重实现（`pms-bev`：RTPLAN 铅门/MLC 孔径投影）。DRR 作为 BEV 的
+- ✅ 已完成：DRR 独立重实现（`drr`：CT 体读入 + 射线投射 + 三线性插值）；
+  BEV 独立重实现（`bev`：RTPLAN 铅门/MLC 孔径投影）。DRR 作为 BEV 的
   背景：`pms bev --ct <dir> --output <png>` 在射束机架/准直器/治疗床角度与
   等中心处计算 DRR，并把铅门/MLC 孔径叠加其上。
 - ✅ 已完成：单二进制浏览器 GUI——`pms serve` 内嵌构建好的 Vue 前端
@@ -102,14 +102,15 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - 目标：**纯 Node.js 实现**，不产生自有 exe、不依赖原生 addon。用户用官方
   签名的 `node.exe` 运行，因此**无需代码签名**（SmartScreen 只对“下载后启动
   的未签名 exe”弹提示）。
-- 过渡期：Rust 算法以 **N-API addon**（`pms-napi` → `pms_napi.node`，cdylib，
+- 过渡期：Rust 算法以 **N-API addon**（`node-addon` → `node_addon.node`，cdylib，
   非 exe）形式供 Node 调用，保证在纯 JS 端口完成前系统可运行。
-- 不再以 `pms.exe`/CLI 作为交付入口；入口统一为 `node server.js`。
+- 不再以 `pms.exe`/CLI 作为交付入口；入口统一为 `node app/server/server.js`
+  （在 `app/` 下执行 `npm start`）。
 
 ## Node.js 移植（进行中）
 
-- `pms-ts/`：无依赖的 ESM 端口，`node --test` 跑测试。
-- ✅ 已完成：`pms-dvh` → `src/dvh/`（剂量网格几何、奇偶扫描线轮廓栅格化、
+- `app/src/lib/`：无依赖的 ESM 端口，`node --test` 跑测试。
+- ✅ 已完成：`dvh` → `app/src/lib/dvh/`（剂量网格几何、奇偶扫描线轮廓栅格化、
   DVH 曲线与 D98/D95/D50/D2/EUD，7/7 测试与 Rust 一致）。
 - ⏳ 待移植（按依赖顺序）：
   1. DICOM 读写（CT/RTSTRUCT/RTPLAN/RTDOSE 对象编码）——其余模块的地基；

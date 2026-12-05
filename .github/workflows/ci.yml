@@ -21,9 +21,23 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build frontend (required for cli include_dir)
+        working-directory: app
+        run: npm ci && npm run build
       - name: Format
+        working-directory: rust
         run: cargo fmt --all --check
       - name: Clippy
+        working-directory: rust
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
+      - name: Test (Rust)
+        working-directory: rust
         run: cargo test --workspace
+      - name: Test (Node)
+        working-directory: app
+        run: node --test

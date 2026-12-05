@@ -1,14 +1,16 @@
-// Minimal Node.js service that loads the PMS N-API addon.
-// This proves the "Rust as a Node addon, no .exe" architecture:
-// run with `node server.js` — the entry point is node.exe (signed),
-// and the Rust kernels are loaded as pms_napi.node (a DLL, not launched).
-const http = require('http')
+// Node.js service layer for PMS. Loads the Rust kernels through the N-API
+// addon (node_addon.node) so the app runs via `node server/server.js` with no
+// exe. As the pure-JS port (src/lib) grows, addon calls are replaced here.
+import http from 'http'
+import { createRequire } from 'module'
+
+const require = createRequire(import.meta.url)
 
 let addon
 try {
   addon = require('./node_addon.node')
 } catch (error) {
-  console.error('failed to load pms_napi.node:', error)
+  console.error('failed to load node_addon.node:', error)
   process.exit(1)
 }
 
@@ -39,7 +41,8 @@ const server = http.createServer((req, res) => {
   res.end('not found')
 })
 
-const port = Number(process.env.PORT || 8080)
+const port = Number(process.env.PORT || 8090)
 server.listen(port, '127.0.0.1', () => {
   console.log(`PMS Node service: http://127.0.0.1:${port}`)
 })
+

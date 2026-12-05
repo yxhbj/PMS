@@ -519,6 +519,7 @@ mod tests {
     fn probes_checked_in_non_phi_snapshot_fixture() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
+            .join("..")
             .join("test")
             .join("fixtures")
             .join("eclipse");

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 /// The built Vue frontend (see `app/`). Run `npm run build` there before
 /// `cargo build` so this directory exists.
-static WEB: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../app/dist");
+static WEB: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../app/dist");
 
 /// Fallback page for `pms serve` when the Vue frontend has not been built.
 pub const FALLBACK_HTML: &str = include_str!("web/index.html");

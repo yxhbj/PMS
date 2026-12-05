@@ -1,11 +1,14 @@
 {
-  "name": "pms-web",
+  "name": "web",
   "version": "0.1.0",
   "private": true,
-  "description": "PMS browser UI (Vue 3 + Ant Design Vue)",
+  "type": "module",
+  "description": "PMS browser UI (Vue 3 + Ant Design Vue) and Node.js service layer",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "start": "node server/server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { DoseGrid, rasterizeContours, computeDvh, generalizedEud, defaultDvhParams } from '../src/dvh/index.js'
+import { DoseGrid, rasterizeContours, computeDvh, generalizedEud, defaultDvhParams } from '../src/lib/dvh/index.js'
 
 function grid2x2x1 (values) {
   assert.equal(values.length, 4)

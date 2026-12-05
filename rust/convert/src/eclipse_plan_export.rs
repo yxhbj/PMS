@@ -1265,7 +1265,7 @@ mod tests {
             std::env::temp_dir().join(format!("pms-eclipse-fff-readback-{}", std::process::id()));
         fs::create_dir_all(&output).unwrap();
         let mut snapshot: EclipseSqlSnapshot = serde_json::from_str(include_str!(
-            "../../test/fixtures/eclipse/eclipse_sql_snapshot.json"
+            "../../../test/fixtures/eclipse/eclipse_sql_snapshot.json"
         ))
         .unwrap();
         snapshot.records = serde_json::from_value(json!({

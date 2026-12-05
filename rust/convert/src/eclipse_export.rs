@@ -2669,7 +2669,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("calibration.txt"), "VARIAN_VA_INTERNAL_CT_CURVE_1.2\nElectron_Density,Approved synthetic\n-1000,0\n0,1\n1000,1.5\n").unwrap();
         let mut snapshot: crate::eclipse_archive::EclipseSqlSnapshot = serde_json::from_str(
-            include_str!("../../test/fixtures/eclipse/eclipse_sql_snapshot.json"),
+            include_str!("../../../test/fixtures/eclipse/eclipse_sql_snapshot.json"),
         )
         .unwrap();
         snapshot.records = serde_json::from_value(serde_json::json!({

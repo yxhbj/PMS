@@ -28,41 +28,59 @@ BEV/DRR/DVH 计算技术进行**独立重写**，不复制其实现。
 ## Repository layout / 目录结构
 
 ```text
-pms-core/       厂商中立领域模型（patient / geometry / rtplan_input）
-pms-dicom/      DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
-pms-dvh/        DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
-pms-zip/        源 ZIP 成员命名归一化（TPS reader 共用）
-pms-pinnacle/   Pinnacle（Cliff）clean-room 解析：图像集 + 计划 + 剂量
-pms-raystation/ RayStation 源解析（迁移，保持不变）
-pms-monaco/     Monaco 源解析（迁移，保持不变）
-pms-tomo/       TomoTherapy 源解析（迁移，保持不变）
-pms-eclipse/    Eclipse SQL 快照源解析（迁移，保持不变）
-pms-taichi/     TaiChiPro 源解析（迁移，保持不变）
-pms-venusx/     VenusX 源解析（迁移，保持不变）
-pms-cli/        pms 命令行入口
+rust/                Rust workspace（后端算法与转换编排）
+  common/            厂商中立领域模型（patient / geometry / rtplan_input）
+  dicom/             DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
+  dvh/               DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
+  archive/           源 ZIP 成员命名归一化（TPS reader 共用）
+  pinnacle/          Pinnacle（Cliff）clean-room 解析：图像集 + 计划 + 剂量
+  raystation/        RayStation 源解析（迁移，保持不变）
+  monaco/            Monaco 源解析（迁移，保持不变）
+  tomo/              TomoTherapy 源解析（迁移，保持不变）
+  eclipse/           Eclipse SQL 快照源解析（迁移，保持不变）
+  taichi/            TaiChiPro 源解析（迁移，保持不变）
+  venusx/            VenusX 源解析（迁移，保持不变）
+  cli/               pms 命令行入口
+  node-addon/        N-API 插件（Rust 内核 → Node 调用，过渡期）
+app/                 Vue 3 + Ant Design Vue 前端 + Node 服务层
+  src/               Vue 源码（App.vue / main.js / lib/*）
+  src/lib/           纯 Node.js 移植（无依赖 ESM，逐步替代 Rust 内核）
+  server/            Node 服务入口（server.js）
+  test/              Node 测试
+test/                Rust 测试夹具（Eclipse 快照等）
 ```
 
 依赖方向（硬规则）：
 
 ```
-pms-core         ← 所有其它 crate 的底层模型
-pms-dicom  → pms-core
-pms-dvh    → （独立，不依赖 DICOM 写出）
-pms-zip    → （独立，TPS reader 共用）
-pms-pinnacle → （独立 reader，不依赖 DICOM 写出）
-pms-{raystation,monaco,tomo,eclipse,taichi,venusx} → pms-core / pms-zip
-pms-cli    → pms-dvh / pms-pinnacle / pms-dicom
+common         ← 所有其它 crate 的底层模型
+dicom    → common
+dvh      → （独立，不依赖 DICOM 写出）
+archive  → （独立，TPS reader 共用）
+pinnacle → （独立 reader，不依赖 DICOM 写出）
+{raystation,monaco,tomo,eclipse,taichi,venusx} → common / archive
+cli      → dvh / pinnacle / dicom
+node-addon → dvh（过渡期）
 ```
 
-`pms-dvh` 只消费"剂量网格 + ROI 轮廓"这一中性输入，不绑定任何 TPS reader，
+`dvh` 只消费"剂量网格 + ROI 轮廓"这一中性输入，不绑定任何 TPS reader，
 因此可以先于 reader 独立交付与验证。
 
 ## Build & test / 构建与测试
 
 ```bash
+# Rust（在 rust/ 目录下，产物写入根目录 target/）
+cd rust
 cargo build --workspace
 cargo test --workspace
-cargo run -p pms-cli -- dvh extract --input <file.json>
+cargo run -p cli -- dvh extract --input <file.json>
+
+# Node / 前端（在 app/ 目录下）
+cd app
+npm install
+npm run build      # 构建 Vue 前端到 app/dist
+npm test           # 运行纯 Node 移植的测试
+npm start          # 启动 Node 服务（加载 node_addon.node）
 ```
 
 ## DVH extraction / DVH 提取
@@ -104,10 +122,10 @@ pms dvh extract --input plan.json --format json --out dvh.json
 pms dvh extract --input plan.json --format csv --out dvh.csv
 ```
 
-仓库内有一个可运行的示例：[examples/dvh-sample.json](examples/dvh-sample.json)：
+仓库内有一个可运行的示例：[rust/examples/dvh-sample.json](rust/examples/dvh-sample.json)：
 
 ```bash
-cargo run -q -p pms-cli -- dvh extract --input examples/dvh-sample.json
+cd rust && cargo run -q -p cli -- dvh extract --input examples/dvh-sample.json
 ```
 
 ## Pinnacle CT conversion / Pinnacle CT 转换
@@ -163,7 +181,7 @@ pms pinnacle rtdose --input <patient-dir> --output rtdose.dcm --plan 0
 pms drr --input <CT 目录> --output drr.pgm --gantry 90 --width 256 --height 256
 ```
 
-DRR 由 `pms-drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转矩阵），
+DRR 由 `drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转矩阵），
 不复制 PMS 的 viewer 实现。
 
 ## BEV / 束眼视图
@@ -174,7 +192,7 @@ DRR 由 `pms-drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋�
 pms bev --input rtplan.dcm --beam 1
 ```
 
-BEV 由 `pms-bev` crate 独立实现（bank-major MLC 拆分 + 铅门/MLC 投影），
+BEV 由 `bev` crate 独立实现（bank-major MLC 拆分 + 铅门/MLC 投影），
 不复制 PMS 的 viewer 实现。
 
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
@@ -196,8 +214,8 @@ pms dvh from-dicom --dose rtdose.dcm --structure rtstruct.dcm --roi GTV --roi "S
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | P0 | 仓库 + workspace + CI | ✅ |
-| P1 | `pms-core` / `pms-dicom` 复用落地 | ✅ |
-| P2 | `pms-dvh` 独立 DVH 提取 | ✅ |
+| P1 | `common` / `dicom` 复用落地 | ✅ |
+| P2 | `dvh` 独立 DVH 提取 | ✅ |
 | P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
 | P4 | `pms convert`：TPS → DICOM RT 主链 | ✅ Pinnacle 全链路 |
 | P5 | 其余 TPS reader（迁移保持不变） | ✅ 6 reader 已迁移 |

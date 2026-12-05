@@ -1,0 +1,2 @@
+# Compiled N-API addon (built from rust/node-addon)
+server/*.node
