@@ -34,7 +34,7 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - Pinnacle 本地数据源（tar / 裸患者文件夹）的 CT / RTSTRUCT / RTPLAN /
   RTDOSE 全链路已用真实样本与官方导出配对验证。
 - 验收：以脱敏/授权样本做配对验证，DICOM 输出的几何、HU、MU、控制点与
-  官方导出逐项对比。
+  官方导出逐项对比。验证记录见 [docs/validation.md](docs/validation.md)。
 
 ### P4 — `pms convert` 主链
 
