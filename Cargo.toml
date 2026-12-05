@@ -17,4 +17,5 @@ members = [
     "pms-cli",
     "pms-validate",
     "pms-convert",
+    "pms-napi",
 ]
