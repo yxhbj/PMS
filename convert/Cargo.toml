@@ -1,0 +1,36 @@
+[package]
+name = "convert"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+common = { path = "../common" }
+dicom = { path = "../dicom" }
+validate = { path = "../validate" }
+eclipse = { path = "../eclipse" }
+monaco = { path = "../monaco" }
+raystation = { path = "../raystation" }
+tomo = { path = "../tomo" }
+taichi = { path = "../taichi" }
+venusx = { path = "../venusx" }
+dicom-core = "0.8"
+dicom-dictionary-std = "0.8"
+dicom-object = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+num-bigint = "0.4"
+sha2 = "0.10"
+time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+flate2 = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+snap = "1"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }

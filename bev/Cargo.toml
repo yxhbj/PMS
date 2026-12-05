@@ -1,0 +1,12 @@
+[package]
+name = "bev"
+version = "0.1.0"
+edition = "2021"
+description = "Clean-room beam's-eye-view (BEV) aperture computation from DICOM RT Plans"
+
+[dependencies]
+dicom-core = "0.8"
+dicom-object = "0.8"
+dicom-dictionary-std = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

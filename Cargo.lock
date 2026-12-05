@@ -77,6 +77,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "archive"
+version = "0.1.0"
+dependencies = [
+ "codepage-437",
+ "crc32fast",
+ "zip",
+]
+
+[[package]]
 name = "ascii"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -93,6 +102,17 @@ name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "bev"
+version = "0.1.0"
+dependencies = [
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "bitflags"
@@ -227,6 +247,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "cli"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bev",
+ "clap",
+ "convert",
+ "dicom",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "drr",
+ "dvh",
+ "include_dir",
+ "pinnacle",
+ "png",
+ "rfd",
+ "serde",
+ "serde_json",
+ "taichi",
+ "tiny_http",
+ "zip",
+]
+
+[[package]]
 name = "codepage-437"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -240,6 +285,14 @@ name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
+
+[[package]]
+name = "common"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "constant_time_eq"
@@ -260,6 +313,35 @@ dependencies = [
  "lazy_static",
  "rustc-hash 1.1.0",
  "slab",
+]
+
+[[package]]
+name = "convert"
+version = "0.1.0"
+dependencies = [
+ "common",
+ "dicom",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "eclipse",
+ "flate2",
+ "libc",
+ "monaco",
+ "num-bigint",
+ "raystation",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "snap",
+ "taichi",
+ "time",
+ "tomo",
+ "validate",
+ "venusx",
+ "windows-sys 0.59.0",
+ "zip",
 ]
 
 [[package]]
@@ -367,6 +449,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "dicom"
+version = "0.1.0"
+dependencies = [
+ "common",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "num-bigint",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "dicom-core"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -471,6 +567,37 @@ dependencies = [
  "block2",
  "libc",
  "objc2",
+]
+
+[[package]]
+name = "drr"
+version = "0.1.0"
+dependencies = [
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "rayon",
+]
+
+[[package]]
+name = "dvh"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "eclipse"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "common",
+ "contour",
+ "md-5",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1133,6 +1260,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "monaco"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "common",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "roxmltree",
+ "serde",
+ "sha2",
+ "zip",
+]
+
+[[package]]
 name = "napi"
 version = "3.16.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1200,6 +1342,18 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "node-addon"
+version = "0.1.0"
+dependencies = [
+ "dvh",
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1337,158 +1491,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
-name = "pkg-config"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
-
-[[package]]
-name = "pms-bev"
-version = "0.1.0"
-dependencies = [
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pms-cli"
-version = "0.1.0"
-dependencies = [
- "base64",
- "clap",
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "include_dir",
- "pms-bev",
- "pms-convert",
- "pms-dicom",
- "pms-drr",
- "pms-dvh",
- "pms-pinnacle",
- "pms-taichi",
- "png",
- "rfd",
- "serde",
- "serde_json",
- "tiny_http",
- "zip",
-]
-
-[[package]]
-name = "pms-convert"
-version = "0.1.0"
-dependencies = [
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "flate2",
- "libc",
- "num-bigint",
- "pms-core",
- "pms-dicom",
- "pms-eclipse",
- "pms-monaco",
- "pms-raystation",
- "pms-taichi",
- "pms-tomo",
- "pms-validate",
- "pms-venusx",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "snap",
- "time",
- "windows-sys 0.59.0",
- "zip",
-]
-
-[[package]]
-name = "pms-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pms-dicom"
-version = "0.1.0"
-dependencies = [
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "num-bigint",
- "pms-core",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pms-drr"
-version = "0.1.0"
-dependencies = [
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "rayon",
-]
-
-[[package]]
-name = "pms-dvh"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pms-eclipse"
-version = "0.1.0"
-dependencies = [
- "base64",
- "contour",
- "md-5",
- "pms-core",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pms-monaco"
-version = "0.1.0"
-dependencies = [
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "pms-core",
- "pms-zip",
- "roxmltree",
- "serde",
- "sha2",
- "zip",
-]
-
-[[package]]
-name = "pms-napi"
-version = "0.1.0"
-dependencies = [
- "napi",
- "napi-build",
- "napi-derive",
- "pms-dvh",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pms-pinnacle"
+name = "pinnacle"
 version = "0.1.0"
 dependencies = [
  "tar",
@@ -1496,71 +1499,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "pms-raystation"
-version = "0.1.0"
-dependencies = [
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "flate2",
- "pms-core",
- "pms-zip",
- "roxmltree",
- "rusqlite",
- "snap",
- "time",
- "zip",
-]
-
-[[package]]
-name = "pms-taichi"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "zip",
- "zstd",
-]
-
-[[package]]
-name = "pms-tomo"
-version = "0.1.0"
-dependencies = [
- "pms-zip",
- "roxmltree",
- "serde",
- "zip",
-]
-
-[[package]]
-name = "pms-validate"
-version = "0.1.0"
-dependencies = [
- "dicom-core",
- "dicom-dictionary-std",
- "dicom-object",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "pms-venusx"
-version = "0.1.0"
-dependencies = [
- "roxmltree",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pms-zip"
-version = "0.1.0"
-dependencies = [
- "codepage-437",
- "crc32fast",
- "zip",
-]
+name = "pkg-config"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "png"
@@ -1629,6 +1571,23 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "raystation"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "common",
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "flate2",
+ "roxmltree",
+ "rusqlite",
+ "snap",
+ "time",
+ "zip",
 ]
 
 [[package]]
@@ -1878,6 +1837,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "taichi"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zip",
+ "zstd",
+]
+
+[[package]]
 name = "tar"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1975,6 +1944,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tomo"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "roxmltree",
+ "serde",
+ "zip",
+]
+
+[[package]]
 name = "tracing"
 version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2036,10 +2015,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
+name = "validate"
+version = "0.1.0"
+dependencies = [
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "venusx"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "version_check"

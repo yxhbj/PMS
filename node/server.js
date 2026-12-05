@@ -6,7 +6,7 @@ const http = require('http')
 
 let addon
 try {
-  addon = require('./pms_napi.node')
+  addon = require('./node_addon.node')
 } catch (error) {
   console.error('failed to load pms_napi.node:', error)
   process.exit(1)
