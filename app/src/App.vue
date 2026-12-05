@@ -22,7 +22,7 @@ const tpsFields = {
   tomo: { label: '患者目录', kind: 'folder', placeholder: 'TOMO 患者文件夹' },
   taichi: { label: '数据源', kind: 'fileOrFolder', placeholder: '患者目录或 .zip 归档' },
   venusx: { label: '数据目录', kind: 'folder', placeholder: '含 venusx_sql_snapshot.json 的目录' },
-  raystation: { label: '备份文件', kind: 'file', placeholder: 'RayStation .rsbak 文件' }
+  raystation: { label: '备份文件 / 目录', kind: 'fileOrFolder', placeholder: 'RayStation .rsbak 文件或包含 .rsbak 的文件夹' }
 }
 
 const statusMeta = {

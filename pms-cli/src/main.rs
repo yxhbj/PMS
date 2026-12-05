@@ -778,7 +778,7 @@ fn run_convert_tps(
     }
 
     if matches!(tps, TpsChoice::Raystation) {
-        let status = run_convert_raystation(&source_root, &output, &options);
+        let status = run_convert_raystation_multi(&source_root, &output, &options);
         cleanup_extracted(extracted, &source_root);
         return status;
     }
@@ -1013,6 +1013,77 @@ fn run_convert_taichi(
             eprintln!("TaiChi conversion failed: {error}");
             ExitCode::from(1)
         }
+    }
+}
+
+fn collect_rsbak_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rsbak_files(&path, out);
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("rsbak"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// Converts a RayStation source that is either a single `.rsbak` archive or a
+/// directory: a directory is searched recursively for all `.rsbak` backups and
+/// each one is converted into `output`.
+fn run_convert_raystation_multi(
+    source: &Path,
+    output: &Path,
+    options: &pms_convert::ExportOptions,
+) -> ExitCode {
+    let mut backups = Vec::new();
+    if source.is_dir() {
+        collect_rsbak_files(source, &mut backups);
+        backups.sort();
+        if backups.is_empty() {
+            eprintln!(
+                "RayStation source {} contains no .rsbak backup files",
+                source.display()
+            );
+            return ExitCode::from(1);
+        }
+        eprintln!(
+            "[pms] found {} RayStation backup file(s) under {}",
+            backups.len(),
+            source.display()
+        );
+    } else {
+        backups.push(source.to_path_buf());
+    }
+
+    let mut succeeded = 0usize;
+    for backup in &backups {
+        eprintln!("[pms] converting {}", backup.display());
+        if run_convert_raystation(backup, output, options) == ExitCode::SUCCESS {
+            succeeded += 1;
+        }
+    }
+
+    if succeeded == 0 {
+        eprintln!(
+            "RayStation conversion produced no output from {} backup file(s)",
+            backups.len()
+        );
+        ExitCode::from(1)
+    } else {
+        eprintln!(
+            "converted {}/{} RayStation backup file(s) to {}",
+            succeeded,
+            backups.len(),
+            output.display()
+        );
+        ExitCode::SUCCESS
     }
 }
 
