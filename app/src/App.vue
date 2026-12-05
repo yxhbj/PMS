@@ -32,12 +32,14 @@ const detail = reactive({ id: '', source: '', log: '', files: [] })
 
 const viewer = reactive({
   visible: false,
-  tab: 'dvh',
+  tab: 'ct',
   task: null,
   inputs: null,
   dvh: null,
   bev: null,
   drrUrl: null,
+  sliceUrl: null,
+  sliceIndex: 0,
   loading: false,
   error: '',
   gantry: 0,
@@ -128,11 +130,13 @@ function openDetail (task) {
 
 async function openViewer (task) {
   viewer.task = task
-  viewer.tab = 'dvh'
+  viewer.tab = 'ct'
   viewer.inputs = null
   viewer.dvh = null
   viewer.bev = null
   viewer.drrUrl = null
+  viewer.sliceUrl = null
+  viewer.sliceIndex = 0
   viewer.error = ''
   viewer.visible = true
   if (!inElectron.value) return
@@ -148,7 +152,17 @@ async function loadViewerTab () {
   viewer.bev = null
   viewer.drrUrl = null
   try {
-    if (viewer.tab === 'dvh') {
+    if (viewer.tab === 'ct') {
+      if (!viewer.inputs.ctDir) { viewer.error = '输出中未找到 CT 目录'; return }
+      const result = await window.pms.viewerSlice({
+        ctDir: viewer.inputs.ctDir,
+        index: viewer.sliceIndex,
+        rtdose: viewer.inputs.rtdose,
+        rtstruct: viewer.inputs.rtstruct
+      })
+      if (!result.ok) viewer.error = result.error
+      else viewer.sliceUrl = 'data:image/png;base64,' + result.png
+    } else if (viewer.tab === 'dvh') {
       if (!viewer.inputs.rtdose || !viewer.inputs.rtstruct) { viewer.error = '输出中未找到 RTDOSE / RTSTRUCT 文件'; return }
       const result = await window.pms.viewerDvh({ rtdose: viewer.inputs.rtdose, rtstruct: viewer.inputs.rtstruct })
       if (!result.ok) viewer.error = result.error
@@ -423,6 +437,7 @@ onMounted(async () => {
     <a-drawer v-model:open="viewer.visible" title="结果查看" placement="right" :width="820">
       <div class="detail-source" v-if="viewer.task">{{ viewer.task.source }}</div>
       <a-tabs v-model:activeKey="viewer.tab" @change="onViewerTab">
+        <a-tab-pane key="ct" tab="CT / 剂量 / 轮廓" />
         <a-tab-pane key="dvh" tab="DVH" />
         <a-tab-pane key="drr" tab="DRR" />
         <a-tab-pane key="bev" tab="BEV" />
@@ -430,6 +445,21 @@ onMounted(async () => {
       <a-spin :spinning="viewer.loading">
         <div class="viewer-body">
           <a-alert v-if="viewer.error" type="error" show-icon :message="viewer.error" />
+          <template v-else-if="viewer.tab === 'ct'">
+            <div class="drr-toolbar">
+              <span>层面</span>
+              <a-slider
+                v-model:value="viewer.sliceIndex"
+                :min="0"
+                :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
+                style="width: 260px"
+                @change="loadViewerTab"
+              />
+              <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
+            </div>
+            <img v-if="viewer.sliceUrl" :src="viewer.sliceUrl" class="drr-img" />
+            <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
+          </template>
           <template v-else-if="viewer.tab === 'dvh'">
             <div v-html="dvhSvg" v-if="dvhSvg" />
             <a-empty v-else-if="!viewer.loading" description="暂无 DVH 数据" />
@@ -494,5 +524,6 @@ body {
 .files li { word-break: break-all; }
 .viewer-body { margin-top: 1rem; }
 .drr-toolbar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+.slice-count { color: #8b949e; font-size: 0.82rem; }
 .drr-img { width: 100%; max-width: 520px; border-radius: 6px; border: 1px solid #30363d; }
 </style>

@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld('pms', {
   viewerInputs: (output) => ipcRenderer.invoke('pms:viewer-inputs', output),
   viewerBev: (req) => ipcRenderer.invoke('pms:viewer-bev', req),
   viewerDvh: (req) => ipcRenderer.invoke('pms:viewer-dvh', req),
-  viewerDrr: (req) => ipcRenderer.invoke('pms:viewer-drr', req)
+  viewerDrr: (req) => ipcRenderer.invoke('pms:viewer-drr', req),
+  viewerSlice: (req) => ipcRenderer.invoke('pms:viewer-slice', req)
 })

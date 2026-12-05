@@ -171,11 +171,19 @@ function findCtDir (root) {
 }
 
 ipcMain.handle('pms:viewer-inputs', (_event, output) => {
+  const ctDir = findCtDir(output)
+  let ctCount = 0
+  if (ctDir) {
+    try {
+      ctCount = fs.readdirSync(ctDir).filter((name) => /^CT.*\.dcm$/i.test(name)).length
+    } catch (_) {}
+  }
   return {
     rtplan: findFile(output, /(^RP\.|RTPLAN)/i),
     rtdose: findFile(output, /(^RD\.|RTDOSE)/i),
     rtstruct: findFile(output, /(^RS\.|RTSTRUCT)/i),
-    ctDir: findCtDir(output)
+    ctDir,
+    ctCount
   }
 })
 
@@ -219,6 +227,22 @@ ipcMain.handle('pms:viewer-drr', async (_event, { ctDir, gantry }) => {
     const bytes = fs.readFileSync(output)
     fs.unlinkSync(output)
     return { ok: true, pgm: bytes.toString('base64') }
+  } catch (error) {
+    return { ok: false, error: String(error) }
+  }
+})
+
+ipcMain.handle('pms:viewer-slice', async (_event, { ctDir, index, rtdose, rtstruct }) => {
+  const output = path.join(ctDir, `_viewer_slice_${Date.now()}.png`)
+  const args = ['slice', '--input', ctDir, '--index', String(index || 0), '--output', output]
+  if (rtdose) args.push('--dose', rtdose)
+  if (rtstruct) args.push('--structure', rtstruct)
+  const result = await runPms(args)
+  if (result.code !== 0) return { ok: false, error: result.stderr || result.stdout }
+  try {
+    const bytes = fs.readFileSync(output)
+    fs.unlinkSync(output)
+    return { ok: true, png: bytes.toString('base64') }
   } catch (error) {
     return { ok: false, error: String(error) }
   }

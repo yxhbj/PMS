@@ -1,6 +1,7 @@
 //! PMS command-line interface.
 
 mod dicom_dvh;
+mod slice_view;
 mod web_ui;
 
 use std::fs;
@@ -97,6 +98,34 @@ enum Command {
         /// TCP port to listen on.
         #[arg(long, default_value_t = 8079)]
         port: u16,
+    },
+    /// Render one CT slice (with optional dose colorwash and contour overlay)
+    /// to a PNG image.
+    Slice {
+        /// Directory containing the CT DICOM slices.
+        #[arg(long, short = 'i')]
+        input: PathBuf,
+        /// Slice index (0-based) along the superior-inferior axis.
+        #[arg(long, default_value_t = 0)]
+        index: usize,
+        /// Output PNG file.
+        #[arg(long, short = 'o')]
+        output: PathBuf,
+        /// Optional RTDOSE file for dose colorwash overlay.
+        #[arg(long)]
+        dose: Option<PathBuf>,
+        /// Optional RTSTRUCT file for contour overlay.
+        #[arg(long)]
+        structure: Option<PathBuf>,
+        /// ROI name(s) to draw; omit to draw every ROI.
+        #[arg(long)]
+        roi: Vec<String>,
+        /// Window width in HU.
+        #[arg(long, default_value_t = 400.0)]
+        window: f64,
+        /// Window level in HU.
+        #[arg(long, default_value_t = 40.0)]
+        level: f64,
     },
 }
 
@@ -251,6 +280,75 @@ fn run_serve(port: u16) -> ExitCode {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_slice(
+    input: PathBuf,
+    index: usize,
+    output: PathBuf,
+    dose: Option<PathBuf>,
+    structure: Option<PathBuf>,
+    roi_filter: Vec<String>,
+    window: f64,
+    level: f64,
+) -> ExitCode {
+    let volume = match pms_drr::read_ct_series(&input) {
+        Ok(volume) => volume,
+        Err(error) => {
+            eprintln!("failed to read CT series {}: {error}", input.display());
+            return ExitCode::from(1);
+        }
+    };
+
+    let dose_grid = match dose {
+        Some(path) => match dicom_dvh::read_rtdose(&path) {
+            Ok(grid) => Some(grid),
+            Err(error) => {
+                eprintln!("failed to read RTDOSE {}: {error}", path.display());
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
+
+    let rois = match structure {
+        Some(path) => match dicom_dvh::read_rtstruct(&path) {
+            Ok(rois) => Some(rois),
+            Err(error) => {
+                eprintln!("failed to read RTSTRUCT {}: {error}", path.display());
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
+
+    let rendered = slice_view::render_ct_slice(
+        &volume,
+        index,
+        window,
+        level,
+        dose_grid.as_ref(),
+        rois.as_deref(),
+        &roi_filter,
+    );
+
+    if let Err(error) =
+        slice_view::write_png(&output, rendered.width, rendered.height, &rendered.rgba)
+    {
+        eprintln!("failed to write {}: {error}", output.display());
+        return ExitCode::from(1);
+    }
+
+    println!(
+        "wrote CT slice {}/{} ({}x{}) to {}",
+        index.min((volume.slices - 1) as usize),
+        volume.slices,
+        rendered.width,
+        rendered.height,
+        output.display()
+    );
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     redirect_temp_if_needed();
     let cli = Cli::parse();
@@ -282,6 +380,16 @@ fn main() -> ExitCode {
             plan_id,
         } => run_convert_tps(source, output, tps, plan_id),
         Command::Serve { port } => run_serve(port),
+        Command::Slice {
+            input,
+            index,
+            output,
+            dose,
+            structure,
+            roi,
+            window,
+            level,
+        } => run_slice(input, index, output, dose, structure, roi, window, level),
     }
 }
 
