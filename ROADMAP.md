@@ -96,3 +96,14 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - Pinnacle 服务器连接（SSH/FTP/Postgres 采集）。
 - 直接复制 PMS 中移植自 Pinnacle 的 Cliff 解析与 BEV/DRR/DVH 计算技术；
   这些能力在 PMS 中全部重新实现。
+
+## 分发与代码签名
+
+- 开源分发采用**源码方式**：后端 `cargo build`（或 `cargo run serve`），前端
+  `npm run build`。不随仓库携带预编译 `pms.exe`，因此**无需代码签名**——
+  Windows SmartScreen 仅对“从网络下载的未签名 exe”弹提示，源码本地构建不受影响。
+- 若将来需要发布预编译 exe / 安装包，再考虑签名（或让用户自建）。
+- 暂不把后端从 Rust 迁移到 Node/TypeScript：迁移能避免“自有 exe”，但需重写
+  全部 Rust crate（Pinnacle Cliff 解析、BEV/DRR/DVH、DICOM 读写、其它 TPS 编排），
+  且 RayStation 的 SQLite 读取等仍需原生 addon；Rust 源码分发已可同样免签名。
+
