@@ -75,12 +75,12 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - ✅ 已完成：Electron 桌面应用（`app/`，Electron + Vue 3 + Ant Design Vue，
   复用 PMS 视觉风格与技术栈）——转换**任务队列**（添加任务自动排队、
   状态/日志流式更新）+ 简化添加表单（只选数据源/TPS/输出）+ 结果查看器
-  （DVH 曲线 / DRR 图像 / BEV 射野孔径，走 `pms dvh/drr/bev` 后端）。
+  （CT 二维切片 + 剂量颜色叠加 + 轮廓叠加 + DVH 曲线 / DRR 图像 / BEV
+  射野孔径，走 `pms slice/dvh/drr/bev` 后端）。
   注：Electron 窗口在本开发沙箱（无显示/GPU）无法启动，需在正常桌面运行
   `cd app && npm install && npm run start`。
-- ⏳ 待实现：CT 二维切片 + 剂量叠加 + 轮廓叠加的完整医学影像查看器
-  （PMS `DicomViewer.vue` 约 8900 行，含 3D/等剂量线/剂量云，需移植其
-  原生查看器 handler）。
+- ⏳ 待实现：PMS 完整医学影像查看器的 3D / 等剂量线 / 剂量云等高级视图
+  （`DicomViewer.vue` 约 8900 行，需移植其原生查看器 handler）。
 
 ## 明确不做
 
