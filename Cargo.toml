@@ -15,4 +15,5 @@ members = [
     "pms-taichi",
     "pms-venusx",
     "pms-cli",
+    "pms-validate",
 ]

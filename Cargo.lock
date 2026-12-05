@@ -1164,6 +1164,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pms-validate"
+version = "0.1.0"
+dependencies = [
+ "dicom-core",
+ "dicom-dictionary-std",
+ "dicom-object",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pms-venusx"
 version = "0.1.0"
 dependencies = [
