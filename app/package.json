@@ -1,14 +1,11 @@
 {
-  "name": "pms-app",
+  "name": "pms-web",
   "version": "0.1.0",
   "private": true,
-  "description": "PMS desktop conversion UI (Electron + Vue 3 + Ant Design Vue)",
-  "main": "electron/main.cjs",
+  "description": "PMS browser UI (Vue 3 + Ant Design Vue)",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "electron": "electron .",
-    "start": "concurrently -k \"npm run dev\" \"wait-on http://127.0.0.1:5173 && electron .\""
+    "build": "vite build"
   },
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",
@@ -17,9 +14,6 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",
-    "concurrently": "^9.1.0",
-    "electron": "^33.2.0",
-    "vite": "^5.4.11",
-    "wait-on": "^8.0.1"
+    "vite": "^5.4.11"
   }
 }

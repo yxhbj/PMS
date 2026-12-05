@@ -250,3 +250,129 @@ pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()
         .map_err(|error| format!("failed to write PNG data: {error}"))?;
     Ok(())
 }
+
+/// Renders a beam's-eye view: a DRR of the patient from the beam's eye with
+/// the jaw and MLC aperture overlaid. The DRR is computed at the beam's
+/// gantry/collimator/couch angles centred on the beam isocenter, so the
+/// aperture (mm at isocenter) shares the detector plane.
+pub fn render_bev_drr(volume: &pms_drr::CtVolume, aperture: &pms_bev::BevAperture) -> SliceRender {
+    let mut params = pms_drr::DrrParams::for_volume(volume);
+    params.gantry_angle_deg = aperture.gantry_deg;
+    params.collimator_angle_deg = aperture.collimator_deg;
+    params.couch_angle_deg = aperture.couch_deg;
+    params.isocenter_mm = aperture.isocenter_mm;
+    params.pixel_size_mm = 1.0;
+
+    let max_x = aperture.jaw_x2.abs().max(aperture.jaw_x1.abs()).max(120.0);
+    let max_y = aperture.jaw_y2.abs().max(aperture.jaw_y1.abs()).max(120.0);
+    params.width = ((2.0 * (max_x + 25.0)) / params.pixel_size_mm).ceil() as u32;
+    params.height = ((2.0 * (max_y + 25.0)) / params.pixel_size_mm).ceil() as u32;
+
+    let width = params.width;
+    let height = params.height;
+    let drr = pms_drr::compute_drr(volume, &params);
+
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    let (lo, hi) = drr
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), &v| {
+            (l.min(v), h.max(v))
+        });
+    let scale = if hi > lo { 255.0 / (hi - lo) } else { 0.0 };
+    for (i, &v) in drr.iter().enumerate() {
+        let gray = ((v - lo) * scale).clamp(0.0, 255.0) as u8;
+        let o = i * 4;
+        rgba[o] = gray;
+        rgba[o + 1] = gray;
+        rgba[o + 2] = gray;
+        rgba[o + 3] = 255;
+    }
+
+    let cx = (width as f64 - 1.0) * 0.5;
+    let cy = (height as f64 - 1.0) * 0.5;
+    let col = |x: f64| cx + x / params.pixel_size_mm;
+    let row = |y: f64| cy - y / params.pixel_size_mm;
+
+    for leaf in &aperture.mlc {
+        let [x1, x2, y1, y2] = *leaf;
+        draw_rect_filled(
+            &mut rgba,
+            width,
+            height,
+            col(x1),
+            row(y2),
+            col(x2),
+            row(y1),
+            [63, 185, 80],
+        );
+    }
+
+    draw_rect_outline(
+        &mut rgba,
+        width,
+        height,
+        col(aperture.jaw_x1),
+        row(aperture.jaw_y2),
+        col(aperture.jaw_x2),
+        row(aperture.jaw_y1),
+        [240, 136, 62],
+    );
+
+    SliceRender {
+        rgba,
+        width,
+        height,
+    }
+}
+
+fn set_pixel(rgba: &mut [u8], width: u32, height: u32, x: i64, y: i64, color: [u8; 3]) {
+    if x < 0 || y < 0 || x >= width as i64 || y >= height as i64 {
+        return;
+    }
+    let offset = ((y * width as i64 + x) * 4) as usize;
+    rgba[offset] = color[0];
+    rgba[offset + 1] = color[1];
+    rgba[offset + 2] = color[2];
+    rgba[offset + 3] = 255;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rect_filled(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    color: [u8; 3],
+) {
+    let (left, right) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+    let (top, bottom) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+    let left = left.round() as i64;
+    let right = right.round() as i64;
+    let top = top.round() as i64;
+    let bottom = bottom.round() as i64;
+    for y in top..=bottom {
+        for x in left..=right {
+            set_pixel(rgba, width, height, x, y, color);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rect_outline(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    color: [u8; 3],
+) {
+    draw_line(rgba, width, height, (x0, y0), (x1, y0), color);
+    draw_line(rgba, width, height, (x1, y0), (x1, y1), color);
+    draw_line(rgba, width, height, (x1, y1), (x0, y1), color);
+    draw_line(rgba, width, height, (x0, y1), (x0, y0), color);
+}

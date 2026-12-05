@@ -73,9 +73,14 @@ enum Command {
         /// Beam number to extract.
         #[arg(long, default_value_t = 1)]
         beam: usize,
-        /// Output JSON file (defaults to stdout).
+        /// Output JSON file (defaults to stdout). When `--ct` is given, this is
+        /// the output PNG path for the BEV image (DRR + aperture overlay).
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
+        /// Optional CT series directory; when provided, render the BEV as a PNG
+        /// with the DRR background and the aperture overlaid.
+        #[arg(long)]
+        ct: Option<PathBuf>,
     },
     /// Convert a non-Pinnacle TPS source (Eclipse, Monaco, TOMO, TaiChi, VenusX,
     /// RayStation) to DICOM RT.
@@ -372,7 +377,8 @@ fn main() -> ExitCode {
             input,
             beam,
             output,
-        } => run_bev(input, beam, output),
+            ct,
+        } => run_bev(input, beam, output, ct),
         Command::ConvertTps {
             source,
             output,
@@ -574,8 +580,11 @@ fn run_drr(input: PathBuf, output: PathBuf, gantry: f64, width: u32, height: u32
     ExitCode::SUCCESS
 }
 
-/// Computes a BEV aperture from a DICOM RT Plan and prints it as JSON.
-fn run_bev(input: PathBuf, beam: usize, output: Option<PathBuf>) -> ExitCode {
+/// Computes a BEV aperture from a DICOM RT Plan and prints it as JSON. When a
+/// CT series directory is provided, instead renders the beam's-eye view as a
+/// PNG: a DRR of the patient from the beam's eye with the aperture overlaid.
+#[allow(clippy::too_many_arguments)]
+fn run_bev(input: PathBuf, beam: usize, output: Option<PathBuf>, ct: Option<PathBuf>) -> ExitCode {
     let aperture = match pms_bev::compute_bev(&input, beam) {
         Ok(aperture) => aperture,
         Err(error) => {
@@ -583,6 +592,39 @@ fn run_bev(input: PathBuf, beam: usize, output: Option<PathBuf>) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+
+    if let Some(ct_dir) = ct {
+        let output_path = match output {
+            Some(path) => path,
+            None => {
+                eprintln!("--output <png> is required when --ct is provided");
+                return ExitCode::from(1);
+            }
+        };
+        let volume = match pms_drr::read_ct_series(&ct_dir) {
+            Ok(volume) => volume,
+            Err(error) => {
+                eprintln!("failed to read CT series {}: {error}", ct_dir.display());
+                return ExitCode::from(1);
+            }
+        };
+        let rendered = slice_view::render_bev_drr(&volume, &aperture);
+        if let Err(error) = slice_view::write_png(
+            &output_path,
+            rendered.width,
+            rendered.height,
+            &rendered.rgba,
+        ) {
+            eprintln!("failed to write {}: {error}", output_path.display());
+            return ExitCode::from(1);
+        }
+        println!(
+            "wrote BEV (gantry {} deg) with DRR background and aperture overlay to {}",
+            aperture.gantry_deg,
+            output_path.display()
+        );
+        return ExitCode::SUCCESS;
+    }
 
     let rendered = match serde_json::to_string_pretty(&aperture) {
         Ok(json) => json,

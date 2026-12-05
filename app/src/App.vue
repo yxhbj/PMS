@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
-import { FolderOpenOutlined, FileOutlined, PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined } from '@ant-design/icons-vue'
+import { PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined } from '@ant-design/icons-vue'
 
 const tpsOptions = [
   { value: 'pinnacle', label: 'Pinnacle' },
@@ -20,8 +20,6 @@ const statusMeta = {
   error: { label: '失败', color: 'error' }
 }
 
-const inElectron = computed(() => typeof window !== 'undefined' && !!window.pms)
-
 const tasks = ref([])
 const formVisible = ref(false)
 const form = reactive({ source: '', output: '', tps: 'pinnacle', planId: '' })
@@ -37,12 +35,11 @@ const viewer = reactive({
   inputs: null,
   dvh: null,
   bev: null,
-  drrUrl: null,
+  bevUrl: null,
   sliceUrl: null,
   sliceIndex: 0,
   loading: false,
   error: '',
-  gantry: 0,
   beam: 1
 })
 
@@ -53,6 +50,15 @@ const columns = [
   { title: '操作', key: 'action', width: 160 }
 ]
 
+async function api (name, args = {}) {
+  const response = await fetch('/api/' + name, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(args)
+  })
+  return response.json()
+}
+
 function tpsLabel (value) {
   const option = tpsOptions.find((item) => item.value === value)
   return option ? option.label : value
@@ -62,16 +68,10 @@ function statusOf (task) {
   return statusMeta[task.status] || { label: task.status, color: 'default' }
 }
 
-function patchTask (patch) {
-  const task = tasks.value.find((item) => item.id === patch.taskId)
-  if (!task) return
-  Object.assign(task, patch)
-  if (detail.id === patch.taskId && patch.log !== undefined) detail.log = task.log
-}
-
 async function refreshTasks () {
-  if (!inElectron.value) return
-  tasks.value = await window.pms.listTasks()
+  tasks.value = await api('list-tasks')
+  const active = tasks.value.find((task) => task.id === detail.id)
+  if (active) detail.log = active.log
 }
 
 function openAddForm () {
@@ -82,25 +82,12 @@ function openAddForm () {
   formVisible.value = true
 }
 
-async function browseSource () {
-  if (!inElectron.value) return
-  const path = await window.pms.pickFile()
-  if (path) form.source = path
-}
-
-async function browseOutput () {
-  if (!inElectron.value) return
-  const dir = await window.pms.pickDir()
-  if (dir) form.output = dir
-}
-
 async function addTask () {
   if (!form.source.trim()) { message.warning('请选择数据源'); return }
   if (!form.output.trim()) { message.warning('请选择输出目录'); return }
-  if (!inElectron.value) { message.warning('转换需在 Electron 桌面应用中运行'); return }
   adding.value = true
   try {
-    await window.pms.addTask({
+    await api('add-task', {
       source: form.source.trim(),
       output: form.output.trim(),
       tps: form.tps,
@@ -116,7 +103,7 @@ async function addTask () {
 
 async function removeTask (task) {
   if (task.status === 'running') return
-  await window.pms.removeTask(task.id)
+  await api('remove-task', { taskId: task.id })
   await refreshTasks()
 }
 
@@ -134,13 +121,12 @@ async function openViewer (task) {
   viewer.inputs = null
   viewer.dvh = null
   viewer.bev = null
-  viewer.drrUrl = null
+  viewer.bevUrl = null
   viewer.sliceUrl = null
   viewer.sliceIndex = 0
   viewer.error = ''
   viewer.visible = true
-  if (!inElectron.value) return
-  viewer.inputs = await window.pms.viewerInputs(task.output)
+  viewer.inputs = await api('viewer-inputs', { output: task.output })
   loadViewerTab()
 }
 
@@ -150,11 +136,11 @@ async function loadViewerTab () {
   viewer.error = ''
   viewer.dvh = null
   viewer.bev = null
-  viewer.drrUrl = null
+  viewer.bevUrl = null
   try {
     if (viewer.tab === 'ct') {
       if (!viewer.inputs.ctDir) { viewer.error = '输出中未找到 CT 目录'; return }
-      const result = await window.pms.viewerSlice({
+      const result = await api('viewer-slice', {
         ctDir: viewer.inputs.ctDir,
         index: viewer.sliceIndex,
         rtdose: viewer.inputs.rtdose,
@@ -164,18 +150,18 @@ async function loadViewerTab () {
       else viewer.sliceUrl = 'data:image/png;base64,' + result.png
     } else if (viewer.tab === 'dvh') {
       if (!viewer.inputs.rtdose || !viewer.inputs.rtstruct) { viewer.error = '输出中未找到 RTDOSE / RTSTRUCT 文件'; return }
-      const result = await window.pms.viewerDvh({ rtdose: viewer.inputs.rtdose, rtstruct: viewer.inputs.rtstruct })
+      const result = await api('viewer-dvh', { rtdose: viewer.inputs.rtdose, rtstruct: viewer.inputs.rtstruct })
       if (!result.ok) viewer.error = result.error
       else viewer.dvh = result.data
-    } else if (viewer.tab === 'drr') {
-      if (!viewer.inputs.ctDir) { viewer.error = '输出中未找到 CT 目录'; return }
-      const result = await window.pms.viewerDrr({ ctDir: viewer.inputs.ctDir, gantry: viewer.gantry })
-      if (!result.ok) viewer.error = result.error
-      else viewer.drrUrl = renderPgm(result.pgm)
     } else if (viewer.tab === 'bev') {
       if (!viewer.inputs.rtplan) { viewer.error = '输出中未找到 RTPLAN 文件'; return }
-      const result = await window.pms.viewerBev({ rtplan: viewer.inputs.rtplan, beam: viewer.beam })
+      const result = await api('viewer-bev', {
+        rtplan: viewer.inputs.rtplan,
+        beam: viewer.beam,
+        ctDir: viewer.inputs.ctDir || ''
+      })
       if (!result.ok) viewer.error = result.error
+      else if (result.png) viewer.bevUrl = 'data:image/png;base64,' + result.png
       else viewer.bev = result.aperture
     }
   } finally {
@@ -186,58 +172,6 @@ async function loadViewerTab () {
 function onViewerTab (key) {
   viewer.tab = key
   loadViewerTab()
-}
-
-function decodePgm (base64) {
-  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
-  let i = 0
-  const nextToken = () => {
-    while (i < bytes.length) {
-      const b = bytes[i]
-      if (b === 35) {
-        while (i < bytes.length && bytes[i] !== 10) i++
-      } else if (b <= 32) {
-        i++
-      } else {
-        break
-      }
-    }
-    const start = i
-    while (i < bytes.length && bytes[i] > 32) i++
-    return new TextDecoder().decode(bytes.slice(start, i))
-  }
-  const magic = nextToken()
-  const width = parseInt(nextToken(), 10)
-  const height = parseInt(nextToken(), 10)
-  const maxval = parseInt(nextToken(), 10)
-  if (magic !== 'P5') throw new Error('不是 P5 PGM 图像')
-  i++
-  const count = Math.floor((bytes.length - i) / 2)
-  const pixels = new Uint16Array(count)
-  for (let j = 0; j < count; j++) pixels[j] = (bytes[i + j * 2] << 8) | bytes[i + j * 2 + 1]
-  return { width, height, maxval, pixels }
-}
-
-function renderPgm (base64) {
-  const { width, height, pixels } = decodePgm(base64)
-  let lo = Infinity
-  let hi = -Infinity
-  for (const v of pixels) { if (v < lo) lo = v; if (v > hi) hi = v }
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  const image = ctx.createImageData(width, height)
-  const scale = hi > lo ? 255 / (hi - lo) : 0
-  for (let k = 0; k < pixels.length; k++) {
-    const g = Math.round((pixels[k] - lo) * scale)
-    image.data[k * 4] = g
-    image.data[k * 4 + 1] = g
-    image.data[k * 4 + 2] = g
-    image.data[k * 4 + 3] = 255
-  }
-  ctx.putImageData(image, 0, 0)
-  return canvas.toDataURL('image/png')
 }
 
 const dvhSvg = computed(() => {
@@ -255,7 +189,7 @@ const dvhSvg = computed(() => {
   const colors = ['#58a6ff', '#3fb950', '#f0883e', '#d2a8ff', '#ff7b72', '#79c0ff']
   let polylines = ''
   results.forEach((r, i) => {
-    const pts = r.cumulative.map((p) => `${x(p.dose).toFixed(1)},${y(p.volume_fraction).toFixed(1)}`).join(' ')
+    const pts = r.cumulative.map((p) => `${x(p.dose).toFixed(1)},${y(p.volume).toFixed(1)}`).join(' ')
     polylines += `<polyline points="${pts}" fill="none" stroke="${colors[i % colors.length]}" stroke-width="2"/>`
   })
   let legend = ''
@@ -300,12 +234,13 @@ const bevSvg = computed(() => {
   </svg>`
 })
 
+let pollTimer = null
 onMounted(async () => {
   await refreshTasks()
-  if (inElectron.value) {
-    window.pms.onTaskUpdate((patch) => { patchTask(patch); if (patch.status) refreshTasks() })
-    window.pms.onTaskLog((patch) => patchTask(patch))
-  }
+  pollTimer = setInterval(() => { refreshTasks() }, 2000)
+})
+onBeforeUnmount(() => {
+  if (pollTimer) clearInterval(pollTimer)
 })
 </script>
 
@@ -313,15 +248,7 @@ onMounted(async () => {
   <div class="page">
     <div class="header">
       <h1>PMS 计划资料转换</h1>
-      <p class="sub">转换任务队列 — 添加数据源后自动排队转换，完成后可查看 DVH / DRR / BEV。</p>
-      <a-alert
-        v-if="!inElectron"
-        type="info"
-        show-icon
-        message="预览模式"
-        description="请在 Electron 桌面应用中运行以执行实际转换与查看。"
-        style="margin-bottom: 1rem"
-      />
+      <p class="sub">转换任务队列 — 添加数据源后自动排队转换，完成后可查看 CT / DVH / DRR / BEV。</p>
     </div>
 
     <a-card class="panel" :bordered="false">
@@ -346,11 +273,11 @@ onMounted(async () => {
           </template>
           <template v-else-if="column.key === 'action'">
             <a-space>
-              <a-tooltip title="查看 DVH / DRR / BEV">
+              <a-tooltip title="查看 CT / DVH / DRR / BEV">
                 <a-button
                   size="small"
                   type="text"
-                  :disabled="record.status !== 'success' || !inElectron"
+                  :disabled="record.status !== 'success'"
                   @click="openViewer(record)"
                 >
                   <template #icon><PictureOutlined /></template>
@@ -389,32 +316,17 @@ onMounted(async () => {
     >
       <a-form layout="vertical">
         <a-form-item label="数据源（文件夹 / .tar / .zip / .rsbak）">
-          <a-input-group compact>
-            <a-input
-              v-model:value="form.source"
-              style="width: calc(100% - 40px)"
-              placeholder="例如 E:\data\Test&Verify\Pinnacle\18159.1.tar"
-            />
-            <a-button :disabled="!inElectron" @click="browseSource">
-              <template #icon><FileOutlined /></template>
-            </a-button>
-          </a-input-group>
+          <a-input
+            v-model:value="form.source"
+            placeholder="例如 E:\data\Test&Verify\Pinnacle\18159.1.tar"
+          />
         </a-form-item>
         <div class="row">
           <a-form-item label="TPS 类型" style="flex: 1">
             <a-select v-model:value="form.tps" :options="tpsOptions" />
           </a-form-item>
           <a-form-item label="输出目录" style="flex: 1.6">
-            <a-input-group compact>
-              <a-input
-                v-model:value="form.output"
-                style="width: calc(100% - 40px)"
-                placeholder="例如 C:\pms-out"
-              />
-              <a-button :disabled="!inElectron" @click="browseOutput">
-                <template #icon><FolderOpenOutlined /></template>
-              </a-button>
-            </a-input-group>
+            <a-input v-model:value="form.output" placeholder="例如 C:\pms-out" />
           </a-form-item>
         </div>
         <a-form-item v-if="form.tps === 'taichi'" label="TaiChi 模型 UID（可选，单模型时自动发现）">
@@ -439,7 +351,6 @@ onMounted(async () => {
       <a-tabs v-model:activeKey="viewer.tab" @change="onViewerTab">
         <a-tab-pane key="ct" tab="CT / 剂量 / 轮廓" />
         <a-tab-pane key="dvh" tab="DVH" />
-        <a-tab-pane key="drr" tab="DRR" />
         <a-tab-pane key="bev" tab="BEV" />
       </a-tabs>
       <a-spin :spinning="viewer.loading">
@@ -464,22 +375,14 @@ onMounted(async () => {
             <div v-html="dvhSvg" v-if="dvhSvg" />
             <a-empty v-else-if="!viewer.loading" description="暂无 DVH 数据" />
           </template>
-          <template v-else-if="viewer.tab === 'drr'">
-            <div class="drr-toolbar">
-              <span>机架角</span>
-              <a-input-number v-model:value="viewer.gantry" :min="-360" :max="360" style="width: 110px" />
-              <a-button size="small" @click="loadViewerTab">重新生成</a-button>
-            </div>
-            <img v-if="viewer.drrUrl" :src="viewer.drrUrl" class="drr-img" />
-            <a-empty v-else-if="!viewer.loading" description="暂无 DRR" />
-          </template>
           <template v-else>
             <div class="drr-toolbar">
               <span>射束号</span>
               <a-input-number v-model:value="viewer.beam" :min="1" style="width: 110px" />
               <a-button size="small" @click="loadViewerTab">重新生成</a-button>
             </div>
-            <div v-html="bevSvg" v-if="bevSvg" />
+            <img v-if="viewer.bevUrl" :src="viewer.bevUrl" class="drr-img" />
+            <div v-html="bevSvg" v-else-if="bevSvg" />
             <a-empty v-else-if="!viewer.loading" description="暂无 BEV 数据" />
           </template>
         </div>
