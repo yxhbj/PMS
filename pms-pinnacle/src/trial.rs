@@ -36,6 +36,8 @@ pub struct Beam {
     pub prescription_name: String,
     /// Monitor units for the beam (`MUForODM`).
     pub mu: f64,
+    /// XDR index of the per-beam dose volume (`DoseVolume = \XDR:N\`).
+    pub dose_volume_xdr: Option<u32>,
     pub control_points: Vec<ControlPoint>,
 }
 
@@ -57,6 +59,16 @@ pub struct TrialPlan {
     pub name: String,
     pub beams: Vec<Beam>,
     pub prescription: Option<Prescription>,
+    /// Dose grid specification (voxel size in cm, dimensions, origin in cm).
+    pub dose_grid: Option<DoseGridSpec>,
+}
+
+/// The plan's dose grid geometry, in Pinnacle internal centimetres.
+#[derive(Clone, Debug, Default)]
+pub struct DoseGridSpec {
+    pub voxel_size_cm: [f64; 3],
+    pub dimensions: [usize; 3],
+    pub origin_cm: [f64; 3],
 }
 
 /// Parses a `plan.Trial` file.
@@ -73,11 +85,31 @@ pub fn parse_trial_file(text: &str) -> TrialPlan {
         .next()
         .map(|block| parse_prescription(&block));
 
+    let dose_grid = parse_dose_grid(text);
+
     TrialPlan {
         name,
         beams,
         prescription,
+        dose_grid,
     }
+}
+
+fn parse_dose_grid(text: &str) -> Option<DoseGridSpec> {
+    let x = number_value(text, "DoseGrid .VoxelSize .X")?;
+    let y = number_value(text, "DoseGrid .VoxelSize .Y")?;
+    let z = number_value(text, "DoseGrid .VoxelSize .Z")?;
+    let dx = number_value(text, "DoseGrid .Dimension .X")? as usize;
+    let dy = number_value(text, "DoseGrid .Dimension .Y")? as usize;
+    let dz = number_value(text, "DoseGrid .Dimension .Z")? as usize;
+    let ox = number_value(text, "DoseGrid .Origin .X")?;
+    let oy = number_value(text, "DoseGrid .Origin .Y")?;
+    let oz = number_value(text, "DoseGrid .Origin .Z")?;
+    Some(DoseGridSpec {
+        voxel_size_cm: [x, y, z],
+        dimensions: [dx, dy, dz],
+        origin_cm: [ox, oy, oz],
+    })
 }
 
 fn parse_beam(block: &str) -> Beam {
@@ -102,6 +134,7 @@ fn parse_beam(block: &str) -> Beam {
         isocenter_name: field_value(head, "IsocenterName"),
         prescription_name: field_value(head, "PrescriptionName"),
         mu: number_value(block, "MUForODM").unwrap_or(0.0),
+        dose_volume_xdr: xdr_index_value(block, "DoseVolume"),
         control_points,
     }
 }
@@ -222,6 +255,24 @@ fn has_number_field(block: &str, key: &str) -> bool {
             .map(|(name, value)| name == key && value.parse::<f64>().is_ok())
             .unwrap_or(false)
     })
+}
+
+/// Reads a `key = \XDR:N\` value, returning the index `N`.
+fn xdr_index_value(block: &str, key: &str) -> Option<u32> {
+    for line in block.lines() {
+        let line = line.trim();
+        if let Some((name, value)) = split_field_line(line) {
+            if name == key {
+                let value = value.trim_matches('\\');
+                if let Some(number) = value.strip_prefix("XDR:") {
+                    if let Ok(index) = number.parse::<u32>() {
+                        return Some(index);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Reads the first quoted string value of `key` (quoted or bare).

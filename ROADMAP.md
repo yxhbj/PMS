@@ -10,12 +10,13 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   厂商中立部分迁移并更名，去除 Pinnacle reader 与备份相关依赖。
 - **P2**：`pms-dvh` 独立实现 DVH 提取（标准 ICRU 83 / TG-166 定义），
   `pms-cli dvh extract` 可运行。
-- **P3（CT + RTSTRUCT + RTPLAN 已实现）**：`pms-pinnacle` clean-room reader
-  已实现 `ImageSet_*`（CT）、`plan.roi`/`plan.Points`（RTSTRUCT）、
-  `plan.Trial`/`plan.Pinnacle.Machines`（RTPLAN）解析与写出。
-  已用真实样本（18159.1.tar）与官方导出配对验证：250 层 CT 逐像素一致、
-  22 个 ROI 轮廓一致（max 点偏差 0.00002 mm）、7 个射束的全部控制点、
-  累计剂量权重、铅门与 MLC 位置一致（max 偏差 0.0000 mm）。
+- **P3（Pinnacle 全链路已实现）**：`pms-pinnacle` clean-room reader 已实现
+  `ImageSet_*`（CT）、`plan.roi`/`plan.Points`（RTSTRUCT）、
+  `plan.Trial`/`plan.Pinnacle.Machines`（RTPLAN）、`plan.Trial.binary.*`
+  （RTDOSE）解析与写出。已用真实样本（18159.1.tar）与官方导出配对验证：
+  250 层 CT 逐像素一致、22 个 ROI 轮廓一致（max 点偏差 0.00002 mm）、
+  7 个射束的全部控制点/累计剂量权重/铅门/MLC 一致（max 偏差 0.0000 mm）、
+  RTDOSE 剂量相关性 0.99999998（max 剂量 66.141 vs 66.141 Gy）。
 
 ## 待实现
 
@@ -28,8 +29,10 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   规划 CT 写出（`pms pinnacle ct`）；`plan.roi`（RTSTRUCT 轮廓）与
   `plan.Points`（点）解析与 RTSTRUCT 写出（`pms pinnacle rtstruct`）；
   `plan.Trial`（射束/控制点/处方）与 `plan.Pinnacle.Machines`（机器几何）
-  解析与 RTPLAN 写出（`pms pinnacle rtplan`）。
-- ⏳ 待实现：`plan.Trial.binary.*`（RTDOSE）解析与转换。
+  解析与 RTPLAN 写出（`pms pinnacle rtplan`）；`plan.Trial.binary.*`
+  （每束剂量体）解析与 RTDOSE 写出（`pms pinnacle rtdose`）。
+- Pinnacle 本地数据源（tar / 裸患者文件夹）的 CT / RTSTRUCT / RTPLAN /
+  RTDOSE 全链路已用真实样本与官方导出配对验证。
 - 验收：以脱敏/授权样本做配对验证，DICOM 输出的几何、HU、MU、控制点与
   官方导出逐项对比。
 

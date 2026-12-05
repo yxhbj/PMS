@@ -6,6 +6,7 @@
 //! independent implementation derived from the observed file format and does
 //! not reuse any legacy vendor-derived parser.
 
+mod dose;
 mod header;
 mod image;
 mod machine;
@@ -17,13 +18,14 @@ mod trial;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use dose::{dose_image_position_mm, read_dose_volume, sum_dose_volumes, to_dicom_order};
 pub use header::{parse_image_info, ImageHeader, ImageInfoEntry};
 pub use image::ImageSet;
 pub use machine::{parse_machine_file, LeafPairGeometry, Machine};
 pub use points::{parse_points_file, PoiRecord};
 pub use roi::{parse_roi_file, Curve, RoiRecord};
 pub use source::{detect_source, PatientSource};
-pub use trial::{parse_trial_file, Beam, ControlPoint, Prescription, TrialPlan};
+pub use trial::{parse_trial_file, Beam, ControlPoint, DoseGridSpec, Prescription, TrialPlan};
 
 pub type Result<T> = std::result::Result<T, PinnacleError>;
 

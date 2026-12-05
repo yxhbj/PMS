@@ -84,6 +84,21 @@ enum PinnacleCommand {
         #[arg(long, default_value_t = 0)]
         image_set: usize,
     },
+    /// Convert a Pinnacle plan's summed dose to DICOM RTDOSE.
+    Rtdose {
+        /// Patient directory or `.tar` archive.
+        #[arg(long, short = 'i')]
+        input: PathBuf,
+        /// Output DICOM RTDOSE file path.
+        #[arg(long, short = 'o')]
+        output: PathBuf,
+        /// Plan index (defaults to 0).
+        #[arg(long, default_value_t = 0)]
+        plan: usize,
+        /// Image set index that carries the referenced CT UIDs.
+        #[arg(long, default_value_t = 0)]
+        image_set: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -231,6 +246,12 @@ fn run_pinnacle(command: PinnacleCommand) -> ExitCode {
             plan,
             image_set,
         } => run_pinnacle_rtplan(input, output, plan, image_set),
+        PinnacleCommand::Rtdose {
+            input,
+            output,
+            plan,
+            image_set,
+        } => run_pinnacle_rtdose(input, output, plan, image_set),
     }
 }
 
@@ -923,4 +944,169 @@ fn format_dicom_decimal_str(value: f64) -> String {
         .trim_end_matches('0')
         .trim_end_matches('.')
         .to_string()
+}
+
+fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -> ExitCode {
+    let source = match pms_pinnacle::detect_source(&input) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let image = match pms_pinnacle::read_image_set(source.patient_dir(), image_set) {
+        Ok(image) => image,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let plan_dir = source.patient_dir().join(format!("Plan_{plan}"));
+    if !plan_dir.is_dir() {
+        eprintln!("plan directory {} does not exist", plan_dir.display());
+        return ExitCode::from(1);
+    }
+
+    let trial_text = match pms_pinnacle::read_plan_text(&plan_dir, "plan.Trial") {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+    let trial = pms_pinnacle::parse_trial_file(&trial_text);
+
+    let Some(grid) = trial.dose_grid.clone() else {
+        eprintln!("plan {plan} has no dose grid in plan.Trial");
+        return ExitCode::from(1);
+    };
+
+    let voxel_count = grid.dimensions[0] * grid.dimensions[1] * grid.dimensions[2];
+    let beam_mu: Vec<f64> = trial.beams.iter().map(|beam| beam.mu).collect();
+    let beam_indices: Vec<Option<u32>> = trial
+        .beams
+        .iter()
+        .map(|beam| beam.dose_volume_xdr)
+        .collect();
+
+    let summed =
+        match pms_pinnacle::sum_dose_volumes(&plan_dir, &beam_mu, &beam_indices, voxel_count) {
+            Ok(summed) => summed,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        };
+
+    let fractions = trial
+        .prescription
+        .as_ref()
+        .map(|rx| rx.fractions)
+        .filter(|value| *value > 0.0)
+        .unwrap_or(1.0);
+
+    let dicom_values = match pms_pinnacle::to_dicom_order(&summed, &grid, fractions) {
+        Ok(values) => values,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let fallback_seed = input.display().to_string();
+    let study_instance_uid = image
+        .image_info
+        .first()
+        .map(|e| e.study_instance_uid.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| pms_dicom::generate_dicom_series_uid("RTDOSE", &fallback_seed));
+    let frame_of_reference_uid = image
+        .image_info
+        .first()
+        .map(|e| e.frame_uid.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| pms_dicom::generate_dicom_series_uid("RTDOSE", &fallback_seed));
+    // Same plan instance UID as `pms pinnacle rtplan`.
+    let rtplan_uid = pms_dicom::generate_dicom_series_uid("RTPLAN", &fallback_seed);
+
+    let image_position = pms_pinnacle::dose_image_position_mm(&grid);
+    let spacing_mm = [
+        grid.voxel_size_cm[0] * 10.0,
+        grid.voxel_size_cm[1] * 10.0,
+        grid.voxel_size_cm[2] * 10.0,
+    ];
+    let pixel_path = output.with_extension("pixels");
+
+    let (date, time) = parse_series_datetime(
+        &image
+            .header
+            .raw
+            .get("SeriesDateTime")
+            .cloned()
+            .unwrap_or_default(),
+    );
+
+    let prepare_request = pms_dicom::PrepareRtDoseRequest {
+        patient_position: image.header.patient_position.clone(),
+        internal_anchor_mode: false,
+        image_orientation_patient_override: None,
+        referenced_rtplan_sop_instance_uid: rtplan_uid.clone(),
+        referenced_struct_sop_instance_uid: None,
+        dose_summation_type: "FRACTION".to_string(),
+        tissue_heterogeneity_correction: "IMAGE".to_string(),
+        fraction_group_number: Some(1),
+        dimensions: [grid.dimensions[0], grid.dimensions[1], grid.dimensions[2]],
+        spacing_mm,
+        image_position_patient: image_position,
+        dose_grid_origin_cm: grid.origin_cm,
+        dose_grid_spacing_cm: grid.voxel_size_cm,
+        pixel_data_output_path: pixel_path.to_string_lossy().to_string(),
+        trial_prescription_dose: trial.prescription.as_ref().map(|rx| rx.dose_cgy / 100.0),
+        trial_prescription_percent: None,
+        beams: Vec::new(),
+    };
+
+    let request = pms_dicom::WriteRtDoseRequest {
+        output_file: output.to_string_lossy().to_string(),
+        dose_instance_uid: pms_dicom::generate_dicom_series_uid("RTDOSE", &fallback_seed),
+        instance_creation_date: date.clone(),
+        study_date: date.clone(),
+        study_time: time.clone(),
+        manufacturer_model_name: "PMS".to_string(),
+        software_versions: vec![env!("CARGO_PKG_VERSION").to_string()],
+        physicians_of_record: String::new(),
+        patient_name: image.header.patient_name.clone(),
+        patient_birth_date: String::new(),
+        patient_id: image.header.patient_id.clone(),
+        patient_sex: String::new(),
+        slice_thickness: spacing_mm[2],
+        study_instance_uid,
+        frame_of_reference_uid,
+        study_id: String::new(),
+        image_position_patient: image_position.to_vec(),
+        image_orientation_patient: vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        prepare_request,
+    };
+
+    if let Err(error) = pms_dicom::export_preordered_rtdose_f64(&request, &dicom_values) {
+        eprintln!("failed to write RTDOSE: {error}");
+        return ExitCode::from(1);
+    }
+    if let Err(error) = std::fs::remove_file(&pixel_path) {
+        if pixel_path.exists() {
+            eprintln!("warning: failed to remove temp pixel file: {error}");
+        }
+    }
+
+    println!(
+        "wrote RTDOSE '{}' ({}x{}x{}) to {}",
+        trial.name,
+        grid.dimensions[0],
+        grid.dimensions[1],
+        grid.dimensions[2],
+        output.display()
+    );
+    ExitCode::SUCCESS
 }

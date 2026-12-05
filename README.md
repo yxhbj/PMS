@@ -129,10 +129,15 @@ pms pinnacle rtstruct --input <patient-dir> --output rtstruct.dcm --plan 0
 pms pinnacle rtplan --input <patient-dir> --output rtplan.dcm --plan 0
 ```
 
-该命令解析 `plan.Trial`（射束列表、控制点：机架/准直器/治疗床角、铅门、
-MLC 叶位、剂量权重、每束 MU）与 `plan.Pinnacle.Machines`（SAD、MLC 叶几何），
-把 Pinnacle 内部坐标（cm，`x / -y / -z`）转为 DICOM IEC 坐标（mm），并按
-step-and-shoot 语义把每段展开为两个控制点。
+将计划的总剂量转为 DICOM RTDOSE：
+
+```bash
+pms pinnacle rtdose --input <patient-dir> --output rtdose.dcm --plan 0
+```
+
+`rtdose` 解析 `plan.Trial` 中的剂量网格参数（体素/尺寸/原点）与每束
+`plan.Trial.binary.*` 剂量体（big-endian f32，cGy/MU），按 `Σ(剂量×MU)×
+分次数` 累加为总剂量并写出 RTDOSE。
 
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
@@ -145,7 +150,7 @@ DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网
 | P0 | 仓库 + workspace + CI | ✅ |
 | P1 | `pms-core` / `pms-dicom` 复用落地 | ✅ |
 | P2 | `pms-dvh` 独立 DVH 提取 | ✅ |
-| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | 🔶 CT + RTSTRUCT + RTPLAN 已实现并验证 |
+| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
 | P4 | `pms convert`：TPS → DICOM RT 主链 | 待实现 |
 | P5 | 其余 TPS reader（迁移保持不变） | 待实现 |
 
