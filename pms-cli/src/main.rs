@@ -1,6 +1,7 @@
 //! PMS command-line interface.
 
 mod dicom_dvh;
+mod web_ui;
 
 use std::fs;
 use std::io::{self, Write};
@@ -90,6 +91,12 @@ enum Command {
         /// TaiChi source model UID; auto-selected when the source has one model.
         #[arg(long)]
         plan_id: Option<String>,
+    },
+    /// Start the local web GUI (select a data source and convert).
+    Serve {
+        /// TCP port to listen on.
+        #[arg(long, default_value_t = 8079)]
+        port: u16,
     },
 }
 
@@ -234,6 +241,16 @@ fn redirect_temp_if_needed() {
     }
 }
 
+fn run_serve(port: u16) -> ExitCode {
+    match web_ui::serve(port) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     redirect_temp_if_needed();
     let cli = Cli::parse();
@@ -264,6 +281,7 @@ fn main() -> ExitCode {
             tps,
             plan_id,
         } => run_convert_tps(source, output, tps, plan_id),
+        Command::Serve { port } => run_serve(port),
     }
 }
 

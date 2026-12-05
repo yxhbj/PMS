@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PMS 计划资料转换</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    margin: 0; padding: 2rem;
+    background: #0f1419; color: #e6edf3;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
+  p.sub { margin: 0 0 1.5rem; color: #8b949e; font-size: .9rem; }
+  .card {
+    max-width: 640px; background: #161b22; border: 1px solid #30363d;
+    border-radius: 8px; padding: 1.25rem;
+  }
+  label { display: block; margin-bottom: 1rem; }
+  label span { display: block; margin-bottom: .3rem; font-size: .9rem; color: #8b949e; }
+  input, select {
+    width: 100%; box-sizing: border-box; padding: .5rem .6rem;
+    background: #0d1117; border: 1px solid #30363d; border-radius: 6px;
+    color: #e6edf3; font-size: .95rem;
+  }
+  .row { display: flex; gap: 1rem; }
+  .row label { flex: 1; }
+  button {
+    padding: .55rem 1.4rem; font-size: .95rem; border: 0; border-radius: 6px;
+    background: #238636; color: #fff; cursor: pointer;
+  }
+  button:disabled { background: #30363d; cursor: wait; }
+  pre {
+    margin-top: 1.25rem; padding: 1rem; background: #0d1117; border: 1px solid #30363d;
+    border-radius: 6px; white-space: pre-wrap; word-break: break-all;
+    font-size: .82rem; max-height: 480px; overflow: auto;
+  }
+</style>
+</head>
+<body>
+  <h1>PMS 计划资料转换</h1>
+  <p class="sub">选择数据源并转换，DICOM 输出到指定目录。</p>
+  <form id="f" class="card">
+    <label><span>数据源（文件夹 / .tar / .zip / .rsbak）</span>
+      <input id="source" type="text" placeholder="例如 E:\data\Test&amp;Verify\Pinnacle\18159.1.tar">
+    </label>
+    <div class="row">
+      <label><span>TPS 类型</span>
+        <select id="tps">
+          <option value="pinnacle">Pinnacle</option>
+          <option value="eclipse">Eclipse</option>
+          <option value="monaco">Monaco</option>
+          <option value="tomo">TOMO</option>
+          <option value="taichi">TaiChi</option>
+          <option value="venusx">VenusX</option>
+          <option value="raystation">RayStation</option>
+        </select>
+      </label>
+      <label><span>输出目录</span>
+        <input id="output" type="text" placeholder="例如 C:\pms-out">
+      </label>
+    </div>
+    <label><span>TaiChi 模型 UID（可选，单模型时自动发现）</span>
+      <input id="planId" type="text" placeholder="留空自动选择">
+    </label>
+    <button id="go" type="submit">开始转换</button>
+  </form>
+  <pre id="log"></pre>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $("f").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const log = $("log");
+      const go = $("go");
+      log.textContent = "转换中……\n";
+      go.disabled = true;
+      try {
+        const response = await fetch("/api/convert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: $("source").value.trim(),
+            output: $("output").value.trim(),
+            tps: $("tps").value,
+            planId: $("planId").value.trim(),
+          }),
+        });
+        const data = await response.json();
+        let text = data.log || "(无输出)";
+        if (data.files && data.files.length) {
+          text += "\n\n输出文件（" + data.files.length + "）：\n" + data.files.join("\n");
+        }
+        log.textContent = text;
+      } catch (error) {
+        log.textContent = "请求失败：" + error;
+      } finally {
+        go.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

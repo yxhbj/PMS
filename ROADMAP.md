@@ -72,7 +72,10 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - ✅ 已完成：DRR 独立重实现（`pms-drr`：CT 体读入 + 射线投射 + 三线性插值，
   `pms drr` 输出 16-bit PGM）；BEV 独立重实现（`pms-bev`：RTPLAN 铅门/MLC
   孔径投影，`pms bev` 输出 JSON）。
-- ⏳ 待实现：轻量 GUI（Tauri 或 Nuxt 3 Web）。
+- ✅ 已完成：轻量本地 Web GUI（`pms serve`，默认 http://127.0.0.1:8079）——
+  单页界面，选择数据源 / TPS 类型 / 输出目录即可转换（Pinnacle 及全部
+  其它 TPS），转换在子进程中执行并返回日志与输出文件列表，无筛选、无
+  服务器采集。
 
 ## 明确不做
 
