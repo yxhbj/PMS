@@ -1,0 +1,46 @@
+# PMS Roadmap
+
+PMS 从 PMS 裁剪而来，保留「解析 + 转换 + DVH 提取」，并对其中的
+Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
+
+## 已完成（P0–P2）
+
+- **P0**：Cargo workspace、CI（fmt / clippy / test）。
+- **P1**：`pms-core`（领域模型）与 `pms-dicom`（DICOM 写出器）从 PMS 的
+  厂商中立部分迁移并更名，去除 Pinnacle reader 与备份相关依赖。
+- **P2**：`pms-dvh` 独立实现 DVH 提取（标准 ICRU 83 / TG-166 定义），
+  `pms-cli dvh extract` 可运行。
+
+## 待实现
+
+### P3 — Pinnacle Cliff 解析（clean-room 重写，仅本地）
+
+- 依据公开格式资料重新整理 Cliff 文件格式，**不复用** `pinnreader` 源码。
+- **只支持本地数据源**：本地 `.tar` 归档或裸患者文件夹（Patients 目录）；
+  **不连接服务器**（去掉 SSH/FTP/Postgres 采集路径）。
+- 产出厂商中立的 typed model（Plan/Beam/Trial/Image/ROI/Dose）。
+- 验收：以脱敏/授权样本做配对验证，DICOM 输出的几何、HU、MU、控制点与
+  官方导出逐项对比。
+
+### P4 — `pms convert` 主链
+
+- `pms-convert` 编排层：reader → `pms-core` 模型 → `pms-dicom` 写出。
+- CLI：`pms convert <source> <output-dir>` 产出 CT/RTSTRUCT/RTPLAN/RTDOSE。
+
+### P5 — 其余 TPS reader（迁移，保持不变）
+
+- RayStation / Monaco / TOMO / Eclipse / TaiChi / Venus 按原实现迁移
+  （解析与转换能力与 PMS 一致），每个 reader 都要求有配对验证记录。
+
+### P6（可选）— 图形界面（简化版）
+
+- 轻量 GUI（Tauri 或 Nuxt 3 Web）。
+- 转换任务界面**仅保留「选择数据源 → 转换」**，去除筛选、队列筛选等
+  复杂交互功能。
+
+## 明确不做
+
+- 备份 / 恢复 / 机器资源管理（PMS 的平台功能）。
+- Pinnacle 服务器连接（SSH/FTP/Postgres 采集）。
+- 直接复制 PMS 中移植自 Pinnacle 的 Cliff 解析与 BEV/DRR/DVH 计算技术；
+  这些能力在 PMS 中全部重新实现。

@@ -1,0 +1,120 @@
+# PMS — Planning Management System
+
+> 放疗治疗计划资料的解析、DICOM RT 转换与 DVH 提取工具。
+>
+> A focused, open-source tool for parsing treatment-plan data, converting it to
+> standard DICOM RT (CT / RTSTRUCT / RTPLAN / RTDOSE), and extracting
+> dose-volume histograms (DVH).
+
+PMS 是 PMS 的裁剪与重建版本：**只保留「解析 + 转换 + DVH 提取」**，去掉了
+备份/恢复等平台功能，并对 PMS 中移植自 Pinnacle 的 Cliff 解析与
+BEV/DRR/DVH 计算技术进行**独立重写**，不复制其实现。
+
+## Positioning / 定位
+
+- **解析**：读取 TPS（计划源）数据，产出厂商中立的中性模型。
+- **转换**：把中性模型写为标准 DICOM RT（CT / RTSTRUCT / RTPLAN / RTDOSE）。
+- **提取 DVH**：从剂量网格 + ROI 轮廓计算差分/累计 DVH 曲线与常用剂量指标。
+
+### Scope / 范围
+
+- 除 Pinnacle 外的 TPS reader（RayStation / Monaco / TOMO / Eclipse / TaiChi /
+  Venus）**迁移保持原实现不变**。
+- Pinnacle **只支持本地数据源**：本地 `.tar` 归档或裸患者文件夹；**不连接
+  服务器**（去掉 SSH/FTP/Postgres 采集）。
+- 转换交互（GUI 阶段）**仅保留「选择数据源 → 转换」**，去除筛选等复杂功能。
+- 不提供备份/恢复功能。
+
+## Repository layout / 目录结构
+
+```text
+pms-core/   厂商中立领域模型（patient / geometry / rtplan_input）
+pms-dicom/  DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
+pms-dvh/    DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
+pms-cli/    pms 命令行入口
+```
+
+依赖方向（硬规则）：
+
+```
+pms-core         ← 所有其它 crate 的底层模型
+pms-dicom  → pms-core
+pms-dvh    → （独立，不依赖 DICOM 写出）
+pms-cli    → pms-dvh
+```
+
+`pms-dvh` 只消费"剂量网格 + ROI 轮廓"这一中性输入，不绑定任何 TPS reader，
+因此可以先于 reader 独立交付与验证。
+
+## Build & test / 构建与测试
+
+```bash
+cargo build --workspace
+cargo test --workspace
+cargo run -p pms-cli -- dvh extract --input <file.json>
+```
+
+## DVH extraction / DVH 提取
+
+输入为 JSON，结构如下（`values` 为按行主序存储、已缩放为声明单位的剂量值）：
+
+```json
+{
+  "grid": {
+    "size": [10, 10, 4],
+    "spacing": [1.0, 1.0, 2.5],
+    "origin": [0.0, 0.0, 0.0],
+    "column_direction": [1.0, 0.0, 0.0],
+    "row_direction": [0.0, 1.0, 0.0],
+    "slice_direction": [0.0, 0.0, 1.0],
+    "dose_unit": "Gy",
+    "values": [ 0.0, 0.0, "... 共 size[0]*size[1]*size[2] 个" ]
+  },
+  "rois": [
+    {
+      "name": "PTV",
+      "number": 1,
+      "contours": [
+        { "points": [ [0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [5.0, 5.0, 0.0], [0.0, 5.0, 0.0] ] }
+      ]
+    }
+  ],
+  "params": { "bin_count": 200, "min_dose": null, "max_dose": null, "eud_a": 1.0 }
+}
+```
+
+运行：
+
+```bash
+# 输出完整结果（曲线 + 指标）为 JSON
+pms dvh extract --input plan.json --format json --out dvh.json
+
+# 输出累计 DVH 曲线为 CSV（roi_number,roi_name,dose,volume_fraction）
+pms dvh extract --input plan.json --format csv --out dvh.csv
+```
+
+DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
+扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
+"接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
+
+## Roadmap / 路线图
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| P0 | 仓库 + workspace + CI | ✅ |
+| P1 | `pms-core` / `pms-dicom` 复用落地 | ✅ |
+| P2 | `pms-dvh` 独立 DVH 提取 | ✅ |
+| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | 待实现 |
+| P4 | `pms convert`：TPS → DICOM RT 主链 | 待实现 |
+| P5 | 其余 TPS reader（迁移保持不变） | 待实现 |
+
+详见 [ROADMAP.md](ROADMAP.md)。
+
+## License / 许可
+
+Apache-2.0。详见 [LICENSE](LICENSE)。
+
+## Disclaimer / 免责声明
+
+本项目为工程工具，不提供医疗诊断或临床治疗决策依据。用于临床前请自行完成
+验证与资质评估。

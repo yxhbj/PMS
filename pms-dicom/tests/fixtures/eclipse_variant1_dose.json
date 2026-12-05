@@ -1,0 +1,30 @@
+{
+ "schema": "pms.eclipse-dicomrt-dose-fixture",
+ "schema_version": 1,
+ "source": {
+  "case": "eclipse-varian-1",
+  "generator": "tools/eclipse_dicomrt_writer_fixture.py"
+ },
+ "expect": {
+  "dose_summation_type": "PLAN",
+  "dose_units": "GY",
+  "dose_type": "PHYSICAL",
+  "rows": 102,
+  "columns": 187,
+  "frames": 173,
+  "pixel_spacing": [
+   2.5,
+   2.5
+  ],
+  "image_position_patient": [
+   -215.585975,
+   -43.192225,
+   -190.008
+  ],
+  "dose_grid_scaling": 6e-05,
+  "grid_frame_offset_first": 0.0,
+  "grid_frame_offset_last": 516.0,
+  "grid_frame_offset_count": 173,
+  "z_steps_uniform": true
+ }
+}
