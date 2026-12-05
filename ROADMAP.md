@@ -47,8 +47,13 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   reader 从 PMS 迁移为 `pms-raystation` / `pms-monaco` / `pms-tomo` /
   `pms-eclipse` / `pms-taichi` / `pms-venusx`，依赖 `pms-core` / `pms-zip`，
   逻辑保持不变（含原测试套件）。
-- ⏳ 待实现：各 reader 到 DICOM 的转换编排（原 `pms-convert` 依赖 Viewer，
-  需重写编排层后接入）。
+- ✅ 已完成：`pms-validate`（DICOM RT 输出校验 + PHI 匿名化）独立重实现，
+  作为转换编排层的依赖基础。
+- ⏳ 待实现：各 reader 到 DICOM 的转换编排。原 `pms-convert` 的 Pinnacle
+  编排与共享基础设施（`export_context` / `options` 等）深度耦合（含
+  `PinnaclePatientContext` 层级与数十个 Pinnacle 专用辅助函数），无法简单
+  剥离；需将 Pinnacle 专用路径从共享编排中重构抽出后，再把其余 TPS 编排
+  接入 `pms-validate` + 已迁移 reader + `pms-dicom` 写出器。
 
 ### P6（进行中）— 浏览与图形界面
 
