@@ -4,7 +4,7 @@ mod dicom_dvh;
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -545,28 +545,76 @@ fn run_convert_tps(
     plan_id: Option<String>,
 ) -> ExitCode {
     let progress = |message: &str| eprintln!("[pms] {message}");
+
+    let (source_root, extracted) = match maybe_extract_source(&source, &output) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            eprintln!("failed to prepare source: {error}");
+            return ExitCode::from(1);
+        }
+    };
+
     let mut options = pms_convert::ExportOptions::default();
     if let Some(model_uid) = plan_id {
         options.plan_ids = vec![model_uid];
     }
 
+    if matches!(tps, TpsChoice::Taichi) {
+        let patient_dir = match resolve_taichi_patient(&source_root) {
+            Ok(dir) => dir,
+            Err(error) => {
+                cleanup_extracted(extracted, &source_root);
+                eprintln!("{error}");
+                return ExitCode::from(1);
+            }
+        };
+        if options.plan_ids.is_empty() {
+            match discover_taichi_model(&patient_dir) {
+                Ok(model_uid) => {
+                    eprintln!("[pms] TaiChi model auto-selected: {model_uid}");
+                    options.plan_ids = vec![model_uid];
+                }
+                Err(error) => {
+                    cleanup_extracted(extracted, &source_root);
+                    eprintln!("{error}");
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        let status = run_convert_taichi(&patient_dir, &output, &options);
+        cleanup_extracted(extracted, &source_root);
+        return status;
+    }
+
     let result = match tps {
         TpsChoice::Eclipse => pms_convert::eclipse_export::export_eclipse_archive(
-            &source, &output, &options, &progress,
+            &source_root,
+            &output,
+            &options,
+            &progress,
         ),
         TpsChoice::Monaco => pms_convert::monaco_archive::export_monaco_directory(
-            &source, &output, &options, &progress,
+            &source_root,
+            &output,
+            &options,
+            &progress,
         ),
-        TpsChoice::Tomo => {
-            pms_convert::tomo_archive::export_tomo_archive(&source, &output, &options, &progress)
-        }
-        TpsChoice::Venusx => {
-            pms_convert::venusx_archive::export_venusx_source(&source, &output, &options, &progress)
-        }
-        TpsChoice::Taichi => {
-            return run_convert_taichi(source, output, options);
-        }
+        TpsChoice::Tomo => pms_convert::tomo_archive::export_tomo_archive(
+            &source_root,
+            &output,
+            &options,
+            &progress,
+        ),
+        TpsChoice::Venusx => pms_convert::venusx_archive::export_venusx_source(
+            &source_root,
+            &output,
+            &options,
+            &progress,
+        ),
+        TpsChoice::Taichi => unreachable!("TaiChi is dispatched before this match"),
     };
+
+    cleanup_extracted(extracted, &source_root);
 
     match result {
         Ok(0) => {
@@ -588,14 +636,151 @@ fn run_convert_tps(
     }
 }
 
+/// When `source` is a `.zip` archive, extract it to a sibling staging
+/// directory next to `output` and return the staging root. Otherwise return
+/// the source path unchanged. The staging directory is removed by
+/// [`cleanup_extracted`] once conversion finishes.
+fn maybe_extract_source(source: &Path, output: &Path) -> Result<(PathBuf, bool), String> {
+    let is_zip = source.is_file()
+        && source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+    if !is_zip {
+        return Ok((source.to_path_buf(), false));
+    }
+
+    let staging = PathBuf::from(format!("{}.extracted", output.display()));
+    if staging.exists() {
+        fs::remove_dir_all(&staging)
+            .map_err(|error| format!("cannot clear staging {}: {error}", staging.display()))?;
+    }
+    fs::create_dir_all(&staging)
+        .map_err(|error| format!("cannot create staging {}: {error}", staging.display()))?;
+    extract_zip(source, &staging)?;
+    Ok((staging, true))
+}
+
+fn cleanup_extracted(extracted: bool, staging: &Path) {
+    if extracted {
+        let _ = fs::remove_dir_all(staging);
+    }
+}
+
+fn extract_zip(source: &Path, dest: &Path) -> Result<(), String> {
+    let file = fs::File::open(source)
+        .map_err(|error| format!("cannot open archive {}: {error}", source.display()))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|error| format!("cannot read archive {}: {error}", source.display()))?;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| format!("cannot read entry {index}: {error}"))?;
+        let Some(rel_path) = entry.enclosed_name() else {
+            continue;
+        };
+        let out_path = dest.join(rel_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|error| format!("cannot create {}: {error}", out_path.display()))?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            }
+            let mut out_file = fs::File::create(&out_path)
+                .map_err(|error| format!("cannot create {}: {error}", out_path.display()))?;
+            io::copy(&mut entry, &mut out_file)
+                .map_err(|error| format!("cannot write {}: {error}", out_path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Resolve a TaiChi patient directory from either a patient directory itself
+/// or a root containing patient directories. Errors when a root holds more
+/// than one patient so the caller can select a single source.
+fn resolve_taichi_patient(input: &Path) -> Result<PathBuf, String> {
+    if pms_taichi::detect_patient_directory(input).is_candidate {
+        return Ok(input.to_path_buf());
+    }
+    if !input.is_dir() {
+        return Err(format!(
+            "TaiChi source {} is not a directory",
+            input.display()
+        ));
+    }
+    let mut candidates = fs::read_dir(input)
+        .map_err(|error| format!("cannot read TaiChi root {}: {error}", input.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && pms_taichi::detect_patient_directory(path).is_candidate)
+        .collect::<Vec<_>>();
+    candidates.sort();
+    match candidates.len() {
+        1 => Ok(candidates.remove(0)),
+        0 => Err(format!(
+            "no TaiChi patient directory found under {}",
+            input.display()
+        )),
+        count => Err(format!(
+            "{count} TaiChi patient directories found under {}; extract and pass one patient directory as --source",
+            input.display()
+        )),
+    }
+}
+
+/// Discover the TaiChi source model UID from the patient packet. Returns an
+/// error listing the choices when the source carries more than one model.
+fn discover_taichi_model(input: &Path) -> Result<String, String> {
+    let options = pms_taichi::TaichiProbeOptions {
+        scan_patient_data: true,
+        decode_images: false,
+    };
+    let probe = pms_taichi::probe_root_with_options(input, options)
+        .map_err(|error| format!("TaiChi probe failed: {error}"))?;
+    let inventory = probe
+        .inventory
+        .ok_or_else(|| "TaiChi source has no patient inventory".to_string())?;
+    let mut models: Vec<(String, String)> = Vec::new();
+    for case in &inventory.cases {
+        if let Some(scan) = &case.patient_data {
+            if let Some(model_list) = &scan.model_list {
+                for model in &model_list.models {
+                    let entry = (model.model_uid.clone(), model.model_name.clone());
+                    if !models.contains(&entry) {
+                        models.push(entry);
+                    }
+                }
+            }
+        }
+    }
+    match models.as_slice() {
+        [] => Err(
+            "no TaiChi model discovered from patient data; pass --plan-id <model-uid> explicitly"
+                .to_string(),
+        ),
+        [(uid, _)] => Ok(uid.clone()),
+        many => {
+            let listing = many
+                .iter()
+                .map(|(uid, name)| format!("  {name} = {uid}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Err(format!(
+                "multiple TaiChi models discovered; pass --plan-id explicitly:\n{listing}"
+            ))
+        }
+    }
+}
+
 fn run_convert_taichi(
-    source: PathBuf,
-    output: PathBuf,
-    options: pms_convert::ExportOptions,
+    source: &Path,
+    output: &Path,
+    options: &pms_convert::ExportOptions,
 ) -> ExitCode {
-    match pms_convert::taichi_archive::export_taichi_directory_best_effort(
-        &source, &output, &options,
-    ) {
+    match pms_convert::taichi_archive::export_taichi_directory_best_effort(source, output, options)
+    {
         Ok(attempt) => {
             let status = pms_convert::conversion_outcome::conversion_status(
                 attempt.output_count,
