@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
 
@@ -13,6 +13,18 @@ const tpsOptions = [
   { value: 'raystation', label: 'RayStation' }
 ]
 
+// Per-TPS source requirements. `kind` decides which picker is shown:
+// 'file' -> native file dialog, 'folder' -> native folder dialog,
+// 'fileOrFolder' -> both buttons. Eclipse is handled separately (two folders).
+const tpsFields = {
+  pinnacle: { label: '数据源', kind: 'fileOrFolder', placeholder: '患者 .tar 归档或患者文件夹' },
+  monaco: { label: '数据目录', kind: 'folder', placeholder: 'Monaco 病例根目录' },
+  tomo: { label: '患者目录', kind: 'folder', placeholder: 'TOMO 患者文件夹' },
+  taichi: { label: '数据源', kind: 'fileOrFolder', placeholder: '患者目录或 .zip 归档' },
+  venusx: { label: '数据目录', kind: 'folder', placeholder: '含 venusx_sql_snapshot.json 的目录' },
+  raystation: { label: '备份文件', kind: 'file', placeholder: 'RayStation .rsbak 文件' }
+}
+
 const statusMeta = {
   queued: { label: '排队中', color: 'default' },
   running: { label: '转换中', color: 'processing' },
@@ -22,11 +34,18 @@ const statusMeta = {
 
 const tasks = ref([])
 const formVisible = ref(false)
-const form = reactive({ source: '', output: '', tps: 'pinnacle', planId: '' })
+const form = reactive({ source: '', data: '', output: '', tps: 'pinnacle', planId: '' })
 const adding = ref(false)
 
+const sourceField = computed(() => tpsFields[form.tps] || null)
+
+watch(() => form.tps, (value) => {
+  if (value !== 'eclipse') form.data = ''
+  if (value !== 'taichi') form.planId = ''
+})
+
 const detailVisible = ref(false)
-const detail = reactive({ id: '', source: '', log: '', files: [] })
+const detail = reactive({ id: '', source: '', data: '', log: '', files: [] })
 
 const viewer = reactive({
   visible: false,
@@ -76,6 +95,7 @@ async function refreshTasks () {
 
 function openAddForm () {
   form.source = ''
+  form.data = ''
   form.output = ''
   form.tps = 'pinnacle'
   form.planId = ''
@@ -84,6 +104,7 @@ function openAddForm () {
 
 async function addTask () {
   if (!form.source.trim()) { message.warning('请选择数据源'); return }
+  if (form.tps === 'eclipse' && !form.data.trim()) { message.warning('请选择数据路径'); return }
   if (!form.output.trim()) { message.warning('请选择输出目录'); return }
   adding.value = true
   try {
@@ -91,7 +112,8 @@ async function addTask () {
       source: form.source.trim(),
       output: form.output.trim(),
       tps: form.tps,
-      planId: form.planId.trim()
+      planId: form.planId.trim(),
+      data: form.data.trim()
     })
     formVisible.value = false
     await refreshTasks()
@@ -102,7 +124,7 @@ async function addTask () {
 }
 
 async function pickNative (target, kind) {
-  const start = (target === 'source' ? form.source : form.output) || ''
+  const start = form[target] || ''
   const result = await api('native-pick', { kind, start: start.trim() })
   if (result.ok && result.path) {
     form[target] = result.path
@@ -120,6 +142,7 @@ async function removeTask (task) {
 function openDetail (task) {
   detail.id = task.id
   detail.source = task.source
+  detail.data = task.data
   detail.log = task.log
   detail.files = task.files
   detailVisible.value = true
@@ -325,41 +348,73 @@ onBeforeUnmount(() => {
       @ok="addTask"
     >
       <a-form layout="vertical">
-        <a-form-item label="数据源（文件 / 文件夹）">
-          <div class="input-with-browse">
-            <a-input
-              v-model:value="form.source"
-              placeholder="例如 E:\data\Test&Verify\Pinnacle\18159.1.tar"
-            />
-            <a-button @click="pickNative('source', 'file')">
-              <template #icon><FolderOpenOutlined /></template>
-              浏览文件
-            </a-button>
-            <a-button @click="pickNative('source', 'folder')">选文件夹</a-button>
-          </div>
+        <a-form-item label="TPS 类型">
+          <a-select v-model:value="form.tps" :options="tpsOptions" />
         </a-form-item>
-        <div class="row">
-          <a-form-item label="TPS 类型" style="flex: 1">
-            <a-select v-model:value="form.tps" :options="tpsOptions" />
-          </a-form-item>
-          <a-form-item label="输出目录" style="flex: 1.6">
+
+        <template v-if="form.tps === 'eclipse'">
+          <a-form-item label="数据库路径">
             <div class="input-with-browse">
-              <a-input v-model:value="form.output" placeholder="例如 C:\pms-out" />
-              <a-button @click="pickNative('output', 'folder')">
+              <a-input v-model:value="form.source" placeholder="含 Eclipse SQL 快照 JSON 的文件夹" />
+              <a-button @click="pickNative('source', 'folder')">
                 <template #icon><FolderOpenOutlined /></template>
                 浏览
               </a-button>
             </div>
           </a-form-item>
-        </div>
+          <a-form-item label="数据路径">
+            <div class="input-with-browse">
+              <a-input v-model:value="form.data" placeholder="Eclipse FileData 根目录" />
+              <a-button @click="pickNative('data', 'folder')">
+                <template #icon><FolderOpenOutlined /></template>
+                浏览
+              </a-button>
+            </div>
+          </a-form-item>
+        </template>
+
+        <a-form-item v-else :label="sourceField ? sourceField.label : '数据源'">
+          <div class="input-with-browse">
+            <a-input
+              v-model:value="form.source"
+              :placeholder="sourceField ? sourceField.placeholder : ''"
+            />
+            <template v-if="sourceField && sourceField.kind === 'fileOrFolder'">
+              <a-button @click="pickNative('source', 'file')">
+                <template #icon><FolderOpenOutlined /></template>
+                浏览文件
+              </a-button>
+              <a-button @click="pickNative('source', 'folder')">选文件夹</a-button>
+            </template>
+            <a-button
+              v-else
+              @click="pickNative('source', sourceField ? sourceField.kind : 'folder')"
+            >
+              <template #icon><FolderOpenOutlined /></template>
+              浏览
+            </a-button>
+          </div>
+        </a-form-item>
+
         <a-form-item v-if="form.tps === 'taichi'" label="TaiChi 模型 UID（可选，单模型时自动发现）">
           <a-input v-model:value="form.planId" placeholder="留空自动选择" />
+        </a-form-item>
+
+        <a-form-item label="输出目录">
+          <div class="input-with-browse">
+            <a-input v-model:value="form.output" placeholder="例如 C:\pms-out" />
+            <a-button @click="pickNative('output', 'folder')">
+              <template #icon><FolderOpenOutlined /></template>
+              浏览
+            </a-button>
+          </div>
         </a-form-item>
       </a-form>
     </a-modal>
 
     <a-drawer v-model:open="detailVisible" title="任务日志" placement="right" :width="520">
       <div class="detail-source">{{ detail.source }}</div>
+      <div v-if="detail.data" class="detail-source">数据路径：{{ detail.data }}</div>
       <pre class="log">{{ detail.log || '(无输出)' }}</pre>
       <template v-if="detail.files && detail.files.length">
         <div class="files-title">输出文件（{{ detail.files.length }}）</div>
@@ -431,7 +486,6 @@ body {
   border-radius: 8px !important;
 }
 .toolbar { margin-bottom: 1rem; }
-.row { display: flex; gap: 1rem; }
 .input-with-browse { display: flex; gap: 0.5rem; }
 .input-with-browse .ant-input { flex: 1; }
 .log {

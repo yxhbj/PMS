@@ -28,7 +28,9 @@ use crate::conversion_outcome::{
     complete_issues, emit_conversion_result, has_conversion_error, record_export_error,
     record_issue, ConversionIssue, IssueCategory,
 };
-use crate::eclipse_archive::{load_source, resolve_existing_file_data_path, EclipseSource};
+use crate::eclipse_archive::{
+    load_source, load_source_with_root, resolve_existing_file_data_path, EclipseSource,
+};
 use crate::eclipse_dose_export::export_eclipse_rtdose;
 use crate::eclipse_plan_export::{
     export_eclipse_rtplan, EclipseCtPlanReference, ExportedEclipseRtPlan,
@@ -136,6 +138,29 @@ pub fn export_eclipse_archive(
     progress: &dyn Fn(&str),
 ) -> Result<u8, String> {
     let source = load_source(input_path)?;
+    export_eclipse_archive_impl(source, input_path, output_root, options, progress)
+}
+
+/// Like [`export_eclipse_archive`], but the FileData root is supplied by the
+/// caller instead of being resolved from the snapshot's declared root.
+pub fn export_eclipse_archive_with_root(
+    input_path: &Path,
+    file_data_root: &Path,
+    output_root: &Path,
+    options: &ExportOptions,
+    progress: &dyn Fn(&str),
+) -> Result<u8, String> {
+    let source = load_source_with_root(input_path, file_data_root)?;
+    export_eclipse_archive_impl(source, input_path, output_root, options, progress)
+}
+
+fn export_eclipse_archive_impl(
+    source: EclipseSource,
+    input_path: &Path,
+    output_root: &Path,
+    options: &ExportOptions,
+    progress: &dyn Fn(&str),
+) -> Result<u8, String> {
     if !source.file_data_root.is_dir() {
         return Err(format!(
             "Eclipse FileData root is missing or unreadable: {}",

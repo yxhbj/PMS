@@ -209,6 +209,31 @@ fn load_source_from_snapshot(snapshot_path: PathBuf) -> Result<EclipseSource, St
     })
 }
 
+/// Loads an Eclipse source from `input_path` (a snapshot file or a directory
+/// containing one), overriding the snapshot's declared FileData root with the
+/// caller-provided `file_data_root`.
+pub fn load_source_with_root(
+    input_path: &Path,
+    file_data_root: &Path,
+) -> Result<EclipseSource, String> {
+    let snapshot_path = locate_snapshot_path(input_path)?.ok_or_else(|| {
+        format!(
+            "Eclipse source {} does not contain {}",
+            input_path.display(),
+            SNAPSHOT_FILE_NAME
+        )
+    })?;
+    let snapshot: EclipseSqlSnapshot = pms_eclipse::read_snapshot_document(&snapshot_path)?;
+    pms_eclipse::validate_snapshot_metadata(&snapshot)?;
+    pms_eclipse::validate_snapshot_record_counts(&snapshot)?;
+    pms_eclipse::validate_snapshot_records(&snapshot)?;
+    Ok(EclipseSource {
+        snapshot_path,
+        file_data_root: file_data_root.to_path_buf(),
+        snapshot,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

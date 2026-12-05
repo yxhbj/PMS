@@ -23,6 +23,7 @@ pub const FALLBACK_HTML: &str = include_str!("web/index.html");
 struct Task {
     id: String,
     source: String,
+    data: String,
     output: String,
     tps: String,
     plan_id: String,
@@ -41,6 +42,8 @@ struct AddTaskRequest {
     tps: String,
     #[serde(default)]
     plan_id: Option<String>,
+    #[serde(default)]
+    data: Option<String>,
 }
 
 pub fn serve(port: u16) -> Result<(), String> {
@@ -177,6 +180,7 @@ fn add_task(tasks: &TaskMap, req: AddTaskRequest) -> String {
         Task {
             id: id.clone(),
             source: req.source.clone(),
+            data: req.data.clone().unwrap_or_default(),
             output: req.output.clone(),
             tps: if req.tps.is_empty() {
                 "pinnacle".to_string()
@@ -219,6 +223,11 @@ fn run_task(tasks: TaskMap, id: String, req: AddTaskRequest) {
         if let Some(plan_id) = req.plan_id.filter(|value| !value.is_empty()) {
             args.extend(["--plan-id".into(), plan_id]);
         }
+        if req.tps == "eclipse" {
+            if let Some(data) = req.data.filter(|value| !value.is_empty()) {
+                args.extend(["--data".into(), data]);
+            }
+        }
     }
     args.extend(["--output".into(), req.output.clone()]);
 
@@ -257,6 +266,7 @@ fn list_tasks(tasks: &TaskMap) -> Value {
             json!({
                 "id": task.id,
                 "source": task.source,
+                "data": task.data,
                 "output": task.output,
                 "tps": task.tps,
                 "planId": task.plan_id,

@@ -97,6 +97,9 @@ enum Command {
         /// TaiChi source model UID; auto-selected when the source has one model.
         #[arg(long)]
         plan_id: Option<String>,
+        /// Eclipse FileData root; overrides the snapshot's declared root.
+        #[arg(long)]
+        data: Option<PathBuf>,
     },
     /// Start the local web GUI (select a data source and convert).
     Serve {
@@ -384,7 +387,8 @@ fn main() -> ExitCode {
             output,
             tps,
             plan_id,
-        } => run_convert_tps(source, output, tps, plan_id),
+            data,
+        } => run_convert_tps(source, output, tps, plan_id, data),
         Command::Serve { port } => run_serve(port),
         Command::Slice {
             input,
@@ -729,6 +733,7 @@ fn run_convert_tps(
     output: PathBuf,
     tps: TpsChoice,
     plan_id: Option<String>,
+    data: Option<PathBuf>,
 ) -> ExitCode {
     let progress = |message: &str| eprintln!("[pms] {message}");
 
@@ -779,12 +784,21 @@ fn run_convert_tps(
     }
 
     let result = match tps {
-        TpsChoice::Eclipse => pms_convert::eclipse_export::export_eclipse_archive(
-            &source_root,
-            &output,
-            &options,
-            &progress,
-        ),
+        TpsChoice::Eclipse => match data {
+            Some(file_data_root) => pms_convert::eclipse_export::export_eclipse_archive_with_root(
+                &source_root,
+                &file_data_root,
+                &output,
+                &options,
+                &progress,
+            ),
+            None => pms_convert::eclipse_export::export_eclipse_archive(
+                &source_root,
+                &output,
+                &options,
+                &progress,
+            ),
+        },
         TpsChoice::Monaco => pms_convert::monaco_archive::export_monaco_directory(
             &source_root,
             &output,
