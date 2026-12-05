@@ -69,16 +69,15 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 
 ### P6（进行中）— 浏览与图形界面
 
-- ✅ 已完成：DRR 独立重实现（`pms-drr`：CT 体读入 + 射线投射 + 三线性插值，
-  `pms drr` 输出 16-bit PGM）；BEV 独立重实现（`pms-bev`：RTPLAN 铅门/MLC
-  孔径投影，`pms bev` 输出 JSON）。
-- ✅ 已完成：Electron 桌面应用（`app/`，Electron + Vue 3 + Ant Design Vue，
-  复用 PMS 视觉风格与技术栈）——转换**任务队列**（添加任务自动排队、
-  状态/日志流式更新）+ 简化添加表单（只选数据源/TPS/输出）+ 结果查看器
-  （CT 二维切片 + 剂量颜色叠加 + 轮廓叠加 + DVH 曲线 / DRR 图像 / BEV
-  射野孔径，走 `pms slice/dvh/drr/bev` 后端）。
-  注：Electron 窗口在本开发沙箱（无显示/GPU）无法启动，需在正常桌面运行
-  `cd app && npm install && npm run start`。
+- ✅ 已完成：DRR 独立重实现（`pms-drr`：CT 体读入 + 射线投射 + 三线性插值）；
+  BEV 独立重实现（`pms-bev`：RTPLAN 铅门/MLC 孔径投影）。DRR 作为 BEV 的
+  背景：`pms bev --ct <dir> --output <png>` 在射束机架/准直器/治疗床角度与
+  等中心处计算 DRR，并把铅门/MLC 孔径叠加其上。
+- ✅ 已完成：单二进制浏览器 GUI——`pms serve` 内嵌构建好的 Vue 前端
+  （`app/`，Vue 3 + Ant Design Vue），提供转换**任务队列**（添加任务自动
+  排队、状态/日志流式更新）+ 简化添加表单（只选数据源/TPS/输出）+ 结果
+  查看器（CT 二维切片 + 剂量颜色叠加 + 轮廓叠加、DVH 曲线、BEV 含 DRR
+  背景与孔径叠加）。`pms serve` 即可在浏览器打开使用，无需 Electron。
 - ⏳ 待实现：PMS 完整医学影像查看器的 3D / 等剂量线 / 剂量云等高级视图
   （`DicomViewer.vue` 约 8900 行，需移植其原生查看器 handler）。
 
