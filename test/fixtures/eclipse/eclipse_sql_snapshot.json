@@ -1,0 +1,60 @@
+{
+  "schema": "pms.eclipse.sql-snapshot",
+  "schema_version": 1,
+  "generated_at_utc": "2000-01-01T00:00:00.0000000Z",
+  "source": {
+    "database_name": "variansystem",
+    "connected_database": "fixture_variansystem",
+    "eclipse_version": "13.6.46",
+    "eclipse_version_provenance": "synthetic fixture",
+    "database_version": 782,
+    "database_version_provenance": "synthetic fixture",
+    "file_data_root": "FileData"
+  },
+  "counts": {
+    "patient_count": 1,
+    "course_count": 0,
+    "plan_count": 0,
+    "beam_count": 0,
+    "field_mu_count": 0,
+    "control_point_count": 0,
+    "image_count": 0,
+    "slice_count": 0,
+    "ct_slice_count": 0,
+    "structure_set_count": 0,
+    "structure_count": 0,
+    "dose_matrix_count": 0
+  },
+  "patients": [
+    {
+      "patient_ser": 1,
+      "patient_id": "ECL-FIXTURE-001",
+      "patient_name": "Fixture^Eclipse",
+      "course_count": 0,
+      "plan_count": 0,
+      "image_count": 0,
+      "ct_slice_count": 0,
+      "structure_set_count": 0,
+      "structure_count": 0,
+      "dose_matrix_count": 0
+    }
+  ],
+  "records": {
+    "patients": [
+      {
+        "PatientSer": 1,
+        "PatientId": "ECL-FIXTURE-001",
+        "PatientId2": null,
+        "PatientUID": null,
+        "FirstName": "Eclipse",
+        "MiddleName": null,
+        "LastName": "Fixture",
+        "DateOfBirth": null,
+        "Sex": "Other",
+        "PatientIdIssuer": null,
+        "FileDataSiteID": null
+      }
+    ],
+    "field_mus": []
+  }
+}

@@ -16,4 +16,5 @@ members = [
     "pms-venusx",
     "pms-cli",
     "pms-validate",
+    "pms-convert",
 ]
