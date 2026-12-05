@@ -1051,6 +1051,7 @@ dependencies = [
  "dicom-dictionary-std",
  "dicom-object",
  "pms-bev",
+ "pms-convert",
  "pms-dicom",
  "pms-drr",
  "pms-dvh",

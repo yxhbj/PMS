@@ -25,7 +25,6 @@ enum Command {
         #[command(subcommand)]
         command: DvhCommand,
     },
-    /// Convert treatment plan data to DICOM RT (planned, not yet implemented).
     /// Convert a Pinnacle plan (CT + RTSTRUCT + RTPLAN + RTDOSE) to DICOM RT.
     Convert {
         /// Source patient directory or `.tar` archive.
@@ -76,6 +75,31 @@ enum Command {
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
     },
+    /// Convert a non-Pinnacle TPS source (Eclipse, Monaco, TOMO, TaiChi, VenusX)
+    /// to DICOM RT. RayStation requires its own per-plan pipeline.
+    ConvertTps {
+        /// Source directory or archive for the selected TPS.
+        #[arg(long, short = 'i')]
+        source: PathBuf,
+        /// Output directory receiving the DICOM RT objects.
+        #[arg(long, short = 'o')]
+        output: PathBuf,
+        /// Target TPS; no auto-detection, choose the matching source format.
+        #[arg(long)]
+        tps: TpsChoice,
+        /// TaiChi source model UID (required for TaiChi conversion).
+        #[arg(long)]
+        plan_id: Option<String>,
+    },
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum TpsChoice {
+    Eclipse,
+    Monaco,
+    Tomo,
+    Taichi,
+    Venusx,
 }
 
 #[derive(Subcommand)]
@@ -216,6 +240,12 @@ fn main() -> ExitCode {
             beam,
             output,
         } => run_bev(input, beam, output),
+        Command::ConvertTps {
+            source,
+            output,
+            tps,
+            plan_id,
+        } => run_convert_tps(source, output, tps, plan_id),
     }
 }
 
@@ -506,6 +536,101 @@ fn run_convert(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -
         output.display()
     );
     ExitCode::SUCCESS
+}
+
+fn run_convert_tps(
+    source: PathBuf,
+    output: PathBuf,
+    tps: TpsChoice,
+    plan_id: Option<String>,
+) -> ExitCode {
+    let progress = |message: &str| eprintln!("[pms] {message}");
+    let mut options = pms_convert::ExportOptions::default();
+    if let Some(model_uid) = plan_id {
+        options.plan_ids = vec![model_uid];
+    }
+
+    let result = match tps {
+        TpsChoice::Eclipse => pms_convert::eclipse_export::export_eclipse_archive(
+            &source, &output, &options, &progress,
+        ),
+        TpsChoice::Monaco => pms_convert::monaco_archive::export_monaco_directory(
+            &source, &output, &options, &progress,
+        ),
+        TpsChoice::Tomo => {
+            pms_convert::tomo_archive::export_tomo_archive(&source, &output, &options, &progress)
+        }
+        TpsChoice::Venusx => {
+            pms_convert::venusx_archive::export_venusx_source(&source, &output, &options, &progress)
+        }
+        TpsChoice::Taichi => {
+            return run_convert_taichi(source, output, options);
+        }
+    };
+
+    match result {
+        Ok(0) => {
+            println!(
+                "converted {} source to {}",
+                tps_label(tps),
+                output.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(status) => {
+            eprintln!("conversion finished with status {status}");
+            ExitCode::from(1)
+        }
+        Err(error) => {
+            eprintln!("conversion failed: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run_convert_taichi(
+    source: PathBuf,
+    output: PathBuf,
+    options: pms_convert::ExportOptions,
+) -> ExitCode {
+    match pms_convert::taichi_archive::export_taichi_directory_best_effort(
+        &source, &output, &options,
+    ) {
+        Ok(attempt) => {
+            let status = pms_convert::conversion_outcome::conversion_status(
+                attempt.output_count,
+                &attempt.object_issues,
+            );
+            for issue in &attempt.object_issues {
+                eprintln!("[pms] {}: {}", issue.object, issue.reason);
+            }
+            match status {
+                pms_convert::conversion_outcome::ConversionStatus::Success
+                | pms_convert::conversion_outcome::ConversionStatus::PartialSuccess => {
+                    println!("converted TaiChi source to {}", output.display());
+                    ExitCode::SUCCESS
+                }
+                _ => {
+                    eprintln!("TaiChi conversion produced no complete output");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Err(error) => {
+            eprintln!("TaiChi conversion failed: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn tps_label(tps: TpsChoice) -> &'static str {
+    match tps {
+        TpsChoice::Eclipse => "Eclipse",
+        TpsChoice::Monaco => "Monaco",
+        TpsChoice::Tomo => "TOMO",
+        TpsChoice::Taichi => "TaiChi",
+        TpsChoice::Venusx => "VenusX",
+    }
 }
 
 fn run_pinnacle_ct(input: PathBuf, output: PathBuf, image_set: usize) -> ExitCode {

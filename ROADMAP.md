@@ -49,11 +49,19 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   逻辑保持不变（含原测试套件）。
 - ✅ 已完成：`pms-validate`（DICOM RT 输出校验 + PHI 匿名化）独立重实现，
   作为转换编排层的依赖基础。
-- ⏳ 待实现：各 reader 到 DICOM 的转换编排。原 `pms-convert` 的 Pinnacle
-  编排与共享基础设施（`export_context` / `options` 等）深度耦合（含
-  `PinnaclePatientContext` 层级与数十个 Pinnacle 专用辅助函数），无法简单
-  剥离；需将 Pinnacle 专用路径从共享编排中重构抽出后，再把其余 TPS 编排
-  接入 `pms-validate` + 已迁移 reader + `pms-dicom` 写出器。
+- ✅ 已完成：`pms-convert` 迁移并剥离 Pinnacle 专用代码——删除 8 个
+  `pinnacle_*.rs` 模块与 `manifest.rs` / `plan_geometry.rs`（Cliff 解析），
+  从 `export_context.rs` 移除 `PinnaclePatientContext` 层级与辅助函数，
+  精简 `dose.rs` / `options.rs` / `lib.rs`，保留其余 TPS 编排
+  （149 个测试通过，clippy / fmt 全绿）。
+- ✅ 已完成：`pms-cli convert-tps` 命令接入 `pms-convert`，按
+  `--tps eclipse|monaco|tomo|taichi|venusx` 选择数据源转换（简化的
+  转换入口，无筛选/服务器）。TOMO 已用真实样本端到端验证
+  （622 个 DICOM 文件，status=success）。
+- ⏳ 待实现：Eclipse / Monaco / VenusX / TaiChi / RayStation 的 zip 源
+  自动解包接入（当前 `convert-tps` 接受已解包的目录），以及 RayStation
+  的按计划多步编排 CLI（其导出无单一入口，需逐计划串联 CT/RTSTRUCT/
+  RTPLAN/RTDOSE）。
 
 ### P6（进行中）— 浏览与图形界面
 
