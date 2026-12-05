@@ -27,11 +27,20 @@ enum Command {
         command: DvhCommand,
     },
     /// Convert treatment plan data to DICOM RT (planned, not yet implemented).
+    /// Convert a Pinnacle plan (CT + RTSTRUCT + RTPLAN + RTDOSE) to DICOM RT.
     Convert {
-        #[arg(help = "Source plan directory or archive")]
+        /// Source patient directory or `.tar` archive.
+        #[arg(long, short = 'i')]
         input: PathBuf,
-        #[arg(help = "Output directory")]
+        /// Output directory (receives CT/, RTSTRUCT, RTPLAN and RTDOSE).
+        #[arg(long, short = 'o')]
         output: PathBuf,
+        /// Plan index (defaults to 0).
+        #[arg(long, default_value_t = 0)]
+        plan: usize,
+        /// Image set index that carries the referenced CT UIDs.
+        #[arg(long, default_value_t = 0)]
+        image_set: usize,
     },
     /// Parse a local Pinnacle archive or patient directory.
     Pinnacle {
@@ -141,15 +150,12 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Dvh { command } => run_dvh(command),
-        Command::Convert { input, output } => {
-            eprintln!(
-                "convert is not implemented yet: plan source '{}' -> '{}'",
-                input.display(),
-                output.display()
-            );
-            eprintln!("See ROADMAP.md for the TPS reader implementation plan.");
-            ExitCode::from(1)
-        }
+        Command::Convert {
+            input,
+            output,
+            plan,
+            image_set,
+        } => run_convert(input, output, plan, image_set),
         Command::Pinnacle { command } => run_pinnacle(command),
     }
 }
@@ -253,6 +259,48 @@ fn run_pinnacle(command: PinnacleCommand) -> ExitCode {
             image_set,
         } => run_pinnacle_rtdose(input, output, plan, image_set),
     }
+}
+
+/// Runs the full Pinnacle conversion chain (CT, RTSTRUCT, RTPLAN, RTDOSE).
+fn run_convert(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -> ExitCode {
+    if let Err(error) = fs::create_dir_all(&output) {
+        eprintln!(
+            "failed to create output directory {}: {error}",
+            output.display()
+        );
+        return ExitCode::from(1);
+    }
+
+    let ct_dir = output.join("CT");
+    eprintln!("[CT] converting...");
+    if run_pinnacle_ct(input.clone(), ct_dir, image_set) != ExitCode::SUCCESS {
+        return ExitCode::from(1);
+    }
+
+    let rtstruct = output.join(format!("RTSTRUCT_plan{plan:02}.dcm"));
+    eprintln!("[RTSTRUCT] converting...");
+    if run_pinnacle_rtstruct(input.clone(), rtstruct, plan, image_set) != ExitCode::SUCCESS {
+        return ExitCode::from(1);
+    }
+
+    let rtplan = output.join(format!("RTPLAN_plan{plan:02}.dcm"));
+    eprintln!("[RTPLAN] converting...");
+    if run_pinnacle_rtplan(input.clone(), rtplan, plan, image_set) != ExitCode::SUCCESS {
+        return ExitCode::from(1);
+    }
+
+    let rtdose = output.join(format!("RTDOSE_plan{plan:02}.dcm"));
+    eprintln!("[RTDOSE] converting...");
+    if run_pinnacle_rtdose(input.clone(), rtdose, plan, image_set) != ExitCode::SUCCESS {
+        return ExitCode::from(1);
+    }
+
+    println!(
+        "converted plan {} (CT + RTSTRUCT + RTPLAN + RTDOSE) to {}",
+        plan,
+        output.display()
+    );
+    ExitCode::SUCCESS
 }
 
 fn run_pinnacle_ct(input: PathBuf, output: PathBuf, image_set: usize) -> ExitCode {

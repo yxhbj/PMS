@@ -28,11 +28,18 @@ BEV/DRR/DVH 计算技术进行**独立重写**，不复制其实现。
 ## Repository layout / 目录结构
 
 ```text
-pms-core/      厂商中立领域模型（patient / geometry / rtplan_input）
-pms-dicom/     DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
-pms-dvh/       DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
-pms-pinnacle/  Pinnacle（Cliff）clean-room 解析：图像集 + 计划清单
-pms-cli/       pms 命令行入口
+pms-core/       厂商中立领域模型（patient / geometry / rtplan_input）
+pms-dicom/      DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
+pms-dvh/        DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
+pms-zip/        源 ZIP 成员命名归一化（TPS reader 共用）
+pms-pinnacle/   Pinnacle（Cliff）clean-room 解析：图像集 + 计划 + 剂量
+pms-raystation/ RayStation 源解析（迁移，保持不变）
+pms-monaco/     Monaco 源解析（迁移，保持不变）
+pms-tomo/       TomoTherapy 源解析（迁移，保持不变）
+pms-eclipse/    Eclipse SQL 快照源解析（迁移，保持不变）
+pms-taichi/     TaiChiPro 源解析（迁移，保持不变）
+pms-venusx/     VenusX 源解析（迁移，保持不变）
+pms-cli/        pms 命令行入口
 ```
 
 依赖方向（硬规则）：
@@ -41,7 +48,9 @@ pms-cli/       pms 命令行入口
 pms-core         ← 所有其它 crate 的底层模型
 pms-dicom  → pms-core
 pms-dvh    → （独立，不依赖 DICOM 写出）
+pms-zip    → （独立，TPS reader 共用）
 pms-pinnacle → （独立 reader，不依赖 DICOM 写出）
+pms-{raystation,monaco,tomo,eclipse,taichi,venusx} → pms-core / pms-zip
 pms-cli    → pms-dvh / pms-pinnacle / pms-dicom
 ```
 
@@ -104,7 +113,14 @@ cargo run -q -p pms-cli -- dvh extract --input examples/dvh-sample.json
 ## Pinnacle CT conversion / Pinnacle CT 转换
 
 PMS 只读取**本地** Pinnacle 数据（`.tar` 归档或裸患者文件夹），不连接服务器。
-将规划 CT（`ImageSet_0`）转为 DICOM CT：
+
+一次性把整个计划（CT + RTSTRUCT + RTPLAN + RTDOSE）转为 DICOM RT：
+
+```bash
+pms convert --input <patient-dir|archive.tar> --output <outdir> --plan 0
+```
+
+或分步转换：
 
 ```bash
 # 裸患者文件夹（含 ImageSet_0.header / ImageSet_0.img）
@@ -151,8 +167,8 @@ DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网
 | P1 | `pms-core` / `pms-dicom` 复用落地 | ✅ |
 | P2 | `pms-dvh` 独立 DVH 提取 | ✅ |
 | P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
-| P4 | `pms convert`：TPS → DICOM RT 主链 | 待实现 |
-| P5 | 其余 TPS reader（迁移保持不变） | 待实现 |
+| P4 | `pms convert`：TPS → DICOM RT 主链 | ✅ Pinnacle 全链路 | 
+| P5 | 其余 TPS reader（迁移保持不变） | ✅ 6 reader 已迁移 |
 
 详见 [ROADMAP.md](ROADMAP.md)。
 

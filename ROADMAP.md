@@ -38,13 +38,17 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 
 ### P4 — `pms convert` 主链
 
-- `pms-convert` 编排层：reader → `pms-core` 模型 → `pms-dicom` 写出。
-- CLI：`pms convert <source> <output-dir>` 产出 CT/RTSTRUCT/RTPLAN/RTDOSE。
+- ✅ 已完成：`pms convert --input <dir|tar> --output <dir>` 一次产出
+  CT / RTSTRUCT / RTPLAN / RTDOSE（Pinnacle 本地数据源全链路）。
 
 ### P5 — 其余 TPS reader（迁移，保持不变）
 
-- RayStation / Monaco / TOMO / Eclipse / TaiChi / Venus 按原实现迁移
-  （解析与转换能力与 PMS 一致），每个 reader 都要求有配对验证记录。
+- ✅ 已完成：RayStation / Monaco / TOMO / Eclipse / TaiChi / Venus 六个
+  reader 从 PMS 迁移为 `pms-raystation` / `pms-monaco` / `pms-tomo` /
+  `pms-eclipse` / `pms-taichi` / `pms-venusx`，依赖 `pms-core` / `pms-zip`，
+  逻辑保持不变（含原测试套件）。
+- ⏳ 待实现：各 reader 到 DICOM 的转换编排（原 `pms-convert` 依赖 Viewer，
+  需重写编排层后接入）。
 
 ### P6（可选）— 图形界面（简化版）
 

@@ -5,5 +5,12 @@ members = [
     "pms-dicom",
     "pms-dvh",
     "pms-pinnacle",
+    "pms-zip",
+    "pms-raystation",
+    "pms-monaco",
+    "pms-tomo",
+    "pms-eclipse",
+    "pms-taichi",
+    "pms-venusx",
     "pms-cli",
 ]
