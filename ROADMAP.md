@@ -10,11 +10,13 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
   厂商中立部分迁移并更名，去除 Pinnacle reader 与备份相关依赖。
 - **P2**：`pms-dvh` 独立实现 DVH 提取（标准 ICRU 83 / TG-166 定义），
   `pms-cli dvh extract` 可运行。
-- **P3（CT 图像部分）**：`pms-pinnacle` clean-room reader 已实现
-  `ImageSet_*.header` / `ImageSet_*.ImageInfo` 解析与 `ImageSet_*.img`
-  二进制读取，`pms-cli pinnacle ct` 可将规划 CT 转为 DICOM CT。
+- **P3（CT + RTSTRUCT 已实现）**：`pms-pinnacle` clean-room reader 已实现
+  `ImageSet_*.header` / `ImageSet_*.ImageInfo` / `ImageSet_*.img`、
+  `plan.roi`（ROI 轮廓）与 `plan.Points`（点）解析。
+  `pms-cli pinnacle ct` 转规划 CT，`pms-cli pinnacle rtstruct` 转 RTSTRUCT。
   已用真实样本（18159.1.tar）与官方导出配对验证：250 层 CT 逐像素一致
-  （max_diff=0），几何偏差 < 0.002 mm。
+  （max_diff=0）、22 个 ROI 轮廓一致（max 点偏差 0.00002 mm）、
+  几何偏差 < 0.002 mm。
 
 ## 待实现
 
@@ -24,9 +26,10 @@ Pinnacle Cliff 解析与 BEV/DRR/DVH 计算进行独立重写。
 - **只支持本地数据源**：本地 `.tar` 归档或裸患者文件夹（Patients 目录）；
   **不连接服务器**（去掉 SSH/FTP/Postgres 采集路径）。
 - ✅ 已完成：图像集（`ImageSet_*.header` / `.ImageInfo` / `.img`）解析与
-  规划 CT 的 DICOM 写出（`pms pinnacle ct`）。
-- ⏳ 待实现：`plan.roi`（RTSTRUCT 轮廓）、`plan.Trial` / `plan.PatientSetup`
-  （RTPLAN）、`plan.Trial.binary.*`（RTDOSE）解析与转换。
+  规划 CT 写出（`pms pinnacle ct`）；`plan.roi`（RTSTRUCT 轮廓）与
+  `plan.Points`（点）解析与 RTSTRUCT 写出（`pms pinnacle rtstruct`）。
+- ⏳ 待实现：`plan.Trial` / `plan.PatientSetup`（RTPLAN）、
+  `plan.Trial.binary.*`（RTDOSE）解析与转换。
 - 验收：以脱敏/授权样本做配对验证，DICOM 输出的几何、HU、MU、控制点与
   官方导出逐项对比。
 

@@ -8,13 +8,17 @@
 
 mod header;
 mod image;
+mod points;
+mod roi;
 mod source;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub use header::{ImageHeader, ImageInfoEntry};
+pub use header::{parse_image_info, ImageHeader, ImageInfoEntry};
 pub use image::ImageSet;
+pub use points::{parse_points_file, PoiRecord};
+pub use roi::{parse_roi_file, Curve, RoiRecord};
 pub use source::{detect_source, PatientSource};
 
 pub type Result<T> = std::result::Result<T, PinnacleError>;
@@ -62,4 +66,23 @@ pub fn read_image_set(patient_dir: &Path, index: usize) -> Result<ImageSet> {
 /// Lists the image sets (by index) present in a patient directory.
 pub fn list_image_sets(patient_dir: &Path) -> Result<Vec<usize>> {
     source::list_image_sets(patient_dir)
+}
+
+/// Lists the plan indices (e.g. `Plan_0`, `Plan_2`) present in a patient
+/// directory.
+pub fn list_plans(patient_dir: &Path) -> Result<Vec<usize>> {
+    source::list_plans(patient_dir)
+}
+
+/// Converts a Pinnacle internal coordinate (centimetres) to DICOM LPS
+/// coordinates (millimetres). The `x` axis matches DICOM directly, while
+/// `y` and `z` are negated.
+pub fn to_dicom_mm(point: [f64; 3]) -> [f64; 3] {
+    [point[0] * 10.0, -point[1] * 10.0, -point[2] * 10.0]
+}
+
+/// Reads a plan text file (`plan.roi`, `plan.Points`) with lossy UTF-8
+/// decoding, since Pinnacle files can carry a non-UTF-8 version marker.
+pub fn read_plan_text(plan_dir: &Path, file_name: &str) -> Result<String> {
+    image::read_text_lossy(&plan_dir.join(file_name))
 }

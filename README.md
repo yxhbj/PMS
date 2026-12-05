@@ -117,6 +117,15 @@ pms pinnacle ct --input <archive.tar> --output <outdir>
 该命令解析 `ImageSet_*.header`（几何）、`ImageSet_*.ImageInfo`（精确层位置）
 与 `ImageSet_*.img`（像素体数据），按 DICOM LPS 坐标写出 CT 序列。
 
+将计划的 ROI 轮廓与点转为 DICOM RTSTRUCT：
+
+```bash
+pms pinnacle rtstruct --input <patient-dir> --output rtstruct.dcm --plan 0
+```
+
+该命令解析 `plan.roi`（ROI 与轮廓）与 `plan.Points`（点），把 Pinnacle
+内部坐标（cm，`x / -y / -z`）转为 DICOM LPS（mm），并引用规划 CT 序列。
+
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
 "接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
@@ -128,7 +137,7 @@ DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网
 | P0 | 仓库 + workspace + CI | ✅ |
 | P1 | `pms-core` / `pms-dicom` 复用落地 | ✅ |
 | P2 | `pms-dvh` 独立 DVH 提取 | ✅ |
-| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | 🔶 CT 已实现并验证 |
+| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | 🔶 CT + RTSTRUCT 已实现并验证 |
 | P4 | `pms convert`：TPS → DICOM RT 主链 | 待实现 |
 | P5 | 其余 TPS reader（迁移保持不变） | 待实现 |
 

@@ -109,16 +109,45 @@ fn find_patient_dir(root: &Path) -> Option<PathBuf> {
 
 /// Lists the image-set indices (`ImageSet_<n>.header`) present in a directory.
 pub fn list_image_sets(dir: &Path) -> Result<Vec<usize>> {
+    list_indexed_dirs(dir, "ImageSet_", ".header")
+}
+
+/// Lists the plan indices (`Plan_<n>`) present in a directory.
+pub fn list_plans(dir: &Path) -> Result<Vec<usize>> {
+    let mut indices = Vec::new();
+    let entries = std::fs::read_dir(dir)
+        .map_err(|error| PinnacleError::io("read source directory", dir, error))?;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(stem) = name.strip_prefix("Plan_") else {
+            continue;
+        };
+        if let Ok(index) = stem.parse::<usize>() {
+            indices.push(index);
+        }
+    }
+    indices.sort_unstable();
+    Ok(indices)
+}
+
+fn list_indexed_dirs(dir: &Path, prefix: &str, suffix: &str) -> Result<Vec<usize>> {
     let mut indices = Vec::new();
     let entries = std::fs::read_dir(dir)
         .map_err(|error| PinnacleError::io("read source directory", dir, error))?;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let Some(stem) = name.strip_prefix("ImageSet_") else {
+        let Some(stem) = name.strip_prefix(prefix) else {
             continue;
         };
-        let Some(index_part) = stem.strip_suffix(".header") else {
+        let Some(index_part) = stem.strip_suffix(suffix) else {
             continue;
         };
         if let Ok(index) = index_part.parse::<usize>() {
@@ -126,6 +155,7 @@ pub fn list_image_sets(dir: &Path) -> Result<Vec<usize>> {
         }
     }
     indices.sort_unstable();
+    indices.dedup();
     Ok(indices)
 }
 

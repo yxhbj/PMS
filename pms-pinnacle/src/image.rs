@@ -115,7 +115,7 @@ fn decode_u16(bytes: &[u8], little_endian: bool) -> Vec<u16> {
 /// Reads a Pinnacle text file as bytes and decodes with lossy UTF-8, since
 /// these files can carry a non-UTF-8 version marker inside their trailing
 /// comment (e.g. `/* W\x89 */`).
-fn read_text_lossy(path: &Path) -> Result<String> {
+pub(crate) fn read_text_lossy(path: &Path) -> Result<String> {
     let bytes =
         std::fs::read(path).map_err(|error| PinnacleError::io("read text file", path, error))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
