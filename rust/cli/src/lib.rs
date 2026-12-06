@@ -418,19 +418,19 @@ pub fn run_pinnacle(command: PinnacleCommand) -> ExitCode {
             output,
             plan,
             image_set,
-        } => run_pinnacle_rtstruct(input, output, plan, image_set),
+        } => run_pinnacle_rtstruct(input, output, plan, 0, image_set),
         PinnacleCommand::Rtplan {
             input,
             output,
             plan,
             image_set,
-        } => run_pinnacle_rtplan(input, output, plan, image_set),
+        } => run_pinnacle_rtplan(input, output, plan, 0, image_set),
         PinnacleCommand::Rtdose {
             input,
             output,
             plan,
             image_set,
-        } => run_pinnacle_rtdose(input, output, plan, image_set),
+        } => run_pinnacle_rtdose(input, output, plan, 0, image_set),
     }
 }
 
@@ -578,7 +578,8 @@ fn write_pgm16(
     std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
-/// Runs the full Pinnacle conversion chain (CT, RTSTRUCT, RTPLAN, RTDOSE).
+/// Runs the full Pinnacle conversion chain (CT, RTSTRUCT, RTPLAN, RTDOSE)
+/// for a single plan and trial (used by the CLI commands).
 pub fn run_convert(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -> ExitCode {
     if let Err(error) = fs::create_dir_all(&output) {
         log_out!(
@@ -596,25 +597,197 @@ pub fn run_convert(input: PathBuf, output: PathBuf, plan: usize, image_set: usiz
 
     let rtstruct = output.join(format!("RTSTRUCT_plan{plan:02}.dcm"));
     log_out!("[RTSTRUCT] converting...");
-    if run_pinnacle_rtstruct(input.clone(), rtstruct, plan, image_set) != ExitCode::SUCCESS {
+    if run_pinnacle_rtstruct(input.clone(), rtstruct, plan, 0, image_set) != ExitCode::SUCCESS {
         return ExitCode::from(1);
     }
 
     let rtplan = output.join(format!("RTPLAN_plan{plan:02}.dcm"));
     log_out!("[RTPLAN] converting...");
-    if run_pinnacle_rtplan(input.clone(), rtplan, plan, image_set) != ExitCode::SUCCESS {
+    if run_pinnacle_rtplan(input.clone(), rtplan, plan, 0, image_set) != ExitCode::SUCCESS {
         return ExitCode::from(1);
     }
 
     let rtdose = output.join(format!("RTDOSE_plan{plan:02}.dcm"));
     log_out!("[RTDOSE] converting...");
-    if run_pinnacle_rtdose(input.clone(), rtdose, plan, image_set) != ExitCode::SUCCESS {
+    if run_pinnacle_rtdose(input.clone(), rtdose, plan, 0, image_set) != ExitCode::SUCCESS {
         return ExitCode::from(1);
     }
 
     println!(
         "converted plan {} (CT + RTSTRUCT + RTPLAN + RTDOSE) to {}",
         plan,
+        output.display()
+    );
+    ExitCode::SUCCESS
+}
+
+/// Discovers the `Plan_N` directory indices under a Pinnacle patient folder.
+fn discover_plan_indices(patient_dir: &Path) -> Vec<usize> {
+    let mut plans = Vec::new();
+    if let Ok(entries) = fs::read_dir(patient_dir) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(suffix) = name.strip_prefix("Plan_") {
+                if let Ok(index) = suffix.parse::<usize>() {
+                    plans.push(index);
+                }
+            }
+        }
+    }
+    plans.sort_unstable();
+    plans
+}
+
+/// Sanitizes a trial name into a safe directory component.
+fn sanitize_component(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+}
+
+/// Recursively copies a directory tree.
+fn copy_dir_all(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|error| format!("cannot create {}: {error}", to.display()))?;
+    for entry in fs::read_dir(from)
+        .map_err(|error| error.to_string())?
+        .flatten()
+    {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Converts every plan (and every trial within each plan) of a Pinnacle
+/// patient. A single plan/trial keeps the flat output layout; multiple units
+/// are each written into their own `PlanNN_TrialMM_<name>` sub-directory so
+/// they can be browsed independently in the result list.
+pub fn run_convert_patient(input: PathBuf, output: PathBuf) -> ExitCode {
+    let source = match pinnacle::detect_source(&input) {
+        Ok(source) => source,
+        Err(error) => {
+            log_out!("{error}");
+            return ExitCode::from(1);
+        }
+    };
+    let patient_dir = source.patient_dir();
+    let plans = discover_plan_indices(patient_dir);
+    if plans.is_empty() {
+        log_out!(
+            "no Plan_* directories found under {}",
+            patient_dir.display()
+        );
+        return ExitCode::from(1);
+    }
+
+    let mut units: Vec<(usize, usize, String)> = Vec::new();
+    for plan in &plans {
+        let plan_dir = patient_dir.join(format!("Plan_{plan}"));
+        let trial_text = match pinnacle::read_plan_text(&plan_dir, "plan.Trial") {
+            Ok(text) => text,
+            Err(error) => {
+                log_out!("{error}");
+                continue;
+            }
+        };
+        let trials = pinnacle::parse_trials(&trial_text);
+        if trials.is_empty() {
+            units.push((*plan, 0, format!("Plan_{plan}")));
+            continue;
+        }
+        for (trial_index, trial_plan) in trials.iter().enumerate() {
+            let label = if trial_plan.name.is_empty() {
+                format!("Plan_{plan}_Trial_{trial_index}")
+            } else {
+                trial_plan.name.clone()
+            };
+            units.push((*plan, trial_index, label));
+        }
+    }
+    if units.is_empty() {
+        log_out!("no trials found under {}", patient_dir.display());
+        return ExitCode::from(1);
+    }
+    let single = units.len() == 1;
+
+    if let Err(error) = fs::create_dir_all(&output) {
+        log_out!(
+            "failed to create output directory {}: {error}",
+            output.display()
+        );
+        return ExitCode::from(1);
+    }
+
+    // Convert the CT series once, then copy it into every result set.
+    let ct_staging = output.join("._ct_staging");
+    let _ = fs::remove_dir_all(&ct_staging);
+    log_out!("[CT] converting...");
+    if run_pinnacle_ct(input.clone(), ct_staging.clone(), 0) != ExitCode::SUCCESS {
+        let _ = fs::remove_dir_all(&ct_staging);
+        return ExitCode::from(1);
+    }
+
+    let mut failures = 0usize;
+    for (plan, trial_index, label) in &units {
+        clear_log();
+        let result_dir = if single {
+            output.clone()
+        } else {
+            output.join(format!(
+                "Plan{plan:02}_Trial{trial_index:02}_{}",
+                sanitize_component(label)
+            ))
+        };
+        if let Err(error) = fs::create_dir_all(&result_dir) {
+            log_out!("failed to create {}: {error}", result_dir.display());
+            failures += 1;
+            continue;
+        }
+        if let Err(error) = copy_dir_all(&ct_staging, &result_dir.join("CT")) {
+            log_out!("failed to stage CT into {}: {error}", result_dir.display());
+            failures += 1;
+            continue;
+        }
+
+        let plan_label = format!("plan{plan:02}");
+        let rtstruct = result_dir.join(format!("RTSTRUCT_{plan_label}.dcm"));
+        let rtplan = result_dir.join(format!("RTPLAN_{plan_label}.dcm"));
+        let rtdose = result_dir.join(format!("RTDOSE_{plan_label}.dcm"));
+
+        if run_pinnacle_rtstruct(input.clone(), rtstruct, *plan, *trial_index, 0)
+            != ExitCode::SUCCESS
+            || run_pinnacle_rtplan(input.clone(), rtplan, *plan, *trial_index, 0)
+                != ExitCode::SUCCESS
+            || run_pinnacle_rtdose(input.clone(), rtdose, *plan, *trial_index, 0)
+                != ExitCode::SUCCESS
+        {
+            log_out!("failed to convert plan {plan} trial {trial_index}");
+            failures += 1;
+        }
+    }
+
+    let _ = fs::remove_dir_all(&ct_staging);
+    if failures > 0 {
+        log_out!("{failures} of {} plan/trial set(s) failed", units.len());
+        return ExitCode::from(1);
+    }
+
+    println!(
+        "converted {} plan/trial set(s) (CT + RTSTRUCT + RTPLAN + RTDOSE) to {}",
+        units.len(),
         output.display()
     );
     ExitCode::SUCCESS
@@ -1313,6 +1486,7 @@ fn run_pinnacle_rtstruct(
     input: PathBuf,
     output: PathBuf,
     plan: usize,
+    trial_index: usize,
     image_set: usize,
 ) -> ExitCode {
     let source = match pinnacle::detect_source(&input) {
@@ -1356,7 +1530,7 @@ fn run_pinnacle_rtstruct(
     let rois = pinnacle::parse_roi_file(&roi_text);
     let pois = pinnacle::parse_points_file(&points_text);
 
-    let fallback_seed = input.display().to_string();
+    let fallback_seed = format!("{}:plan{plan}", input.display());
     let frame_of_reference_uid = image
         .image_info
         .first()
@@ -1392,8 +1566,16 @@ fn run_pinnacle_rtstruct(
         slice_uid_by_z.insert(key, entry.instance_uid.clone());
     }
 
-    let structure_set_label =
-        extract_trial_name(&trial_text).unwrap_or_else(|| format!("Plan_{plan}"));
+    let structure_set_label = pinnacle::parse_trials(&trial_text)
+        .get(trial_index)
+        .map(|trial_plan| {
+            if trial_plan.name.is_empty() {
+                format!("Plan_{plan} Trial_{trial_index}")
+            } else {
+                trial_plan.name.clone()
+            }
+        })
+        .unwrap_or_else(|| format!("Plan_{plan}"));
 
     let mut structure_entries: Vec<dicom::StructureEntry> = Vec::new();
     let mut roi_number = 0usize;
@@ -1538,30 +1720,18 @@ fn map_interpreted_type(value: &str) -> String {
     }
 }
 
-/// Extracts the trial name (`Trial ={ Name = "..."`) from a `plan.Trial` file.
-fn extract_trial_name(text: &str) -> Option<String> {
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with("};") {
-            break;
-        }
-        if let Some(pos) = line.find('=') {
-            let key = line[..pos].trim();
-            if key == "Name" {
-                let value = line[pos + 1..].trim().trim_end_matches(';').trim();
-                return Some(value.trim_matches('"').to_string());
-            }
-        }
-    }
-    None
-}
-
 /// Whether two points are identical within a small tolerance.
 fn same_point(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() < 1e-9)
 }
 
-fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -> ExitCode {
+fn run_pinnacle_rtplan(
+    input: PathBuf,
+    output: PathBuf,
+    plan: usize,
+    trial_index: usize,
+    image_set: usize,
+) -> ExitCode {
     let source = match pinnacle::detect_source(&input) {
         Ok(source) => source,
         Err(error) => {
@@ -1608,13 +1778,16 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     let machine_text =
         pinnacle::read_plan_text(&plan_dir, "plan.Pinnacle.Machines").unwrap_or_default();
 
-    let trial = pinnacle::parse_trial_file(&trial_text);
+    let trial = pinnacle::parse_trials(&trial_text)
+        .into_iter()
+        .nth(trial_index)
+        .unwrap_or_default();
     let pois = pinnacle::parse_points_file(&points_text);
     let rois = pinnacle::parse_roi_file(&roi_text);
     let machine = pinnacle::parse_machine_file(&machine_text);
 
     if trial.beams.is_empty() {
-        log_out!("plan {plan} has no beams in plan.Trial");
+        log_out!("plan {plan} trial {trial_index} has no beams in plan.Trial");
         return ExitCode::from(1);
     }
 
@@ -1625,8 +1798,8 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
         .map(|poi| pinnacle::to_dicom_mm(poi.position))
         .unwrap_or([0.0, 0.0, 0.0]);
 
-    // Reference identity from the image set.
-    let fallback_seed = input.display().to_string();
+    // Reference identity from the image set, made unique per plan and trial.
+    let fallback_seed = format!("{}:plan{plan}:trial{trial_index}", input.display());
     let frame_of_reference_uid = image
         .image_info
         .first()
@@ -1888,7 +2061,13 @@ fn format_dicom_decimal_str(value: f64) -> String {
         .to_string()
 }
 
-fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: usize) -> ExitCode {
+fn run_pinnacle_rtdose(
+    input: PathBuf,
+    output: PathBuf,
+    plan: usize,
+    trial_index: usize,
+    image_set: usize,
+) -> ExitCode {
     let source = match pinnacle::detect_source(&input) {
         Ok(source) => source,
         Err(error) => {
@@ -1918,10 +2097,13 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
             return ExitCode::from(1);
         }
     };
-    let trial = pinnacle::parse_trial_file(&trial_text);
+    let trial = pinnacle::parse_trials(&trial_text)
+        .into_iter()
+        .nth(trial_index)
+        .unwrap_or_default();
 
     let Some(grid) = trial.dose_grid.clone() else {
-        log_out!("plan {plan} has no dose grid in plan.Trial");
+        log_out!("plan {plan} trial {trial_index} has no dose grid in plan.Trial");
         return ExitCode::from(1);
     };
 
@@ -1980,7 +2162,8 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
         }
     };
 
-    let fallback_seed = input.display().to_string();
+    // Same seed as the matching RTPLAN so the dose references the right plan.
+    let fallback_seed = format!("{}:plan{plan}:trial{trial_index}", input.display());
     let study_instance_uid = image
         .image_info
         .first()
@@ -2091,7 +2274,7 @@ pub fn convert_pinnacle(source: &Path, output: &Path) -> Result<(), String> {
     clear_log();
 
     if source.is_file() || is_pinnacle_patient_dir(source) {
-        return match run_convert(source.to_path_buf(), output.to_path_buf(), 0, 0) {
+        return match run_convert_patient(source.to_path_buf(), output.to_path_buf()) {
             ExitCode::SUCCESS => Ok(()),
             _ => Err(take_log_or("Pinnacle conversion failed")),
         };
@@ -2145,7 +2328,7 @@ fn convert_each(output: &Path, entries: &[(String, PathBuf)]) -> Result<(), Stri
     for (name, path) in entries {
         clear_log();
         let entry_output = output.join(name);
-        if run_convert(path.clone(), entry_output, 0, 0) == ExitCode::SUCCESS {
+        if run_convert_patient(path.clone(), entry_output) == ExitCode::SUCCESS {
             succeeded += 1;
         } else {
             let log = take_log();
@@ -2357,17 +2540,27 @@ pub fn list_result_sets(output: &Path) -> serde_json::Value {
             let inputs = web_ui::viewer_inputs(&serde_json::json!({
                 "output": dir.display().to_string(),
             }));
-            let fallback_name = dir
+            let dir_label = dir
                 .file_name()
                 .and_then(|name| name.to_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| dir.display().to_string());
+            let fallback_name = dir_label.clone();
+            // Multi-plan / multi-trial result sets are nested under
+            // `PlanNN_TrialMM_<name>` directories; surface that label so the
+            // records for one patient stay distinguishable.
+            let plan_label =
+                (dir != output && dir_label.starts_with("Plan")).then(|| dir_label.clone());
             let (patient_name, patient_id) = read_dicom_patient_identity(&dir);
-            let name = match (patient_name.is_empty(), patient_id.is_empty()) {
+            let base_name = match (patient_name.is_empty(), patient_id.is_empty()) {
                 (true, true) => fallback_name,
                 (true, false) => patient_id.clone(),
                 (false, true) => patient_name.clone(),
                 (false, false) => format!("{patient_name} ({patient_id})"),
+            };
+            let name = match plan_label {
+                Some(label) => format!("{base_name} — {label}"),
+                None => base_name,
             };
             results.push(serde_json::json!({
                 "name": name,

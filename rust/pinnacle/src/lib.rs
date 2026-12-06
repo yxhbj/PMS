@@ -28,7 +28,9 @@ pub use machine::{parse_machine_file, LeafPairGeometry, Machine};
 pub use points::{parse_points_file, PoiRecord};
 pub use roi::{parse_roi_file, roi_color_rgb, Curve, RoiRecord};
 pub use source::{detect_source, PatientSource};
-pub use trial::{parse_trial_file, Beam, ControlPoint, DoseGridSpec, Prescription, TrialPlan};
+pub use trial::{
+    parse_trial_file, parse_trials, Beam, ControlPoint, DoseGridSpec, Prescription, TrialPlan,
+};
 
 pub type Result<T> = std::result::Result<T, PinnacleError>;
 

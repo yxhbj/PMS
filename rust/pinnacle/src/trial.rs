@@ -83,21 +83,40 @@ pub struct DoseGridSpec {
     pub origin_cm: [f64; 3],
 }
 
-/// Parses a `plan.Trial` file.
+/// Parses a `plan.Trial` file into its component trials. A file usually wraps
+/// a single `Trial ={ ... }` block, but may carry several (for example a
+/// `TrialList` with an initial plan plus a boost).
+pub fn parse_trials(text: &str) -> Vec<TrialPlan> {
+    let blocks = find_blocks(text, "Trial ={");
+    if blocks.is_empty() {
+        return vec![parse_trial_block(text)];
+    }
+    blocks
+        .into_iter()
+        .map(|block| parse_trial_block(&block))
+        .collect()
+}
+
+/// Parses a `plan.Trial` file, returning the first trial it contains.
 pub fn parse_trial_file(text: &str) -> TrialPlan {
-    let name = first_string_value(text, "Name");
+    parse_trials(text).into_iter().next().unwrap_or_default()
+}
 
-    let beams = find_blocks(text, "Beam ={")
+/// Parses one `Trial ={ ... }` block (or a flat trial file) into a `TrialPlan`.
+fn parse_trial_block(block: &str) -> TrialPlan {
+    let name = first_string_value(block, "Name");
+
+    let beams = find_blocks(block, "Beam ={")
         .into_iter()
-        .map(|block| parse_beam(&block))
+        .map(|entry| parse_beam(&entry))
         .collect::<Vec<_>>();
 
-    let prescriptions = find_blocks(text, "Prescription ={")
+    let prescriptions = find_blocks(block, "Prescription ={")
         .into_iter()
-        .map(|block| parse_prescription(&block))
+        .map(|entry| parse_prescription(&entry))
         .collect::<Vec<_>>();
 
-    let dose_grid = parse_dose_grid(text);
+    let dose_grid = parse_dose_grid(block);
 
     TrialPlan {
         name,
@@ -507,6 +526,54 @@ Trial ={
         assert!((cp.mlc[0].0 - 4.03).abs() < 1e-9);
         assert!((cp.mlc[0].1 - (-3.43)).abs() < 1e-9);
         assert!((cp.mlc[2].0 - 3.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn parses_multiple_trials_from_trial_list() {
+        let sample = r#"TrialList ={
+          Trial ={
+            Name = "Initial";
+            BeamList ={
+              Beam ={
+                Name = "Beam_1";
+                PrescriptionName = "Prescription_1";
+              };
+            };
+            PrescriptionList ={
+              Prescription ={
+                Name = "Prescription_1";
+                PrescriptionDose = 200;
+                NumberOfFractions = 30;
+              };
+            };
+          };
+          Trial ={
+            Name = "Boost";
+            BeamList ={
+              Beam ={
+                Name = "Beam_2";
+                PrescriptionName = "Prescription_2";
+              };
+            };
+            PrescriptionList ={
+              Prescription ={
+                Name = "Prescription_2";
+                PrescriptionDose = 100;
+                NumberOfFractions = 5;
+              };
+            };
+          };
+        };
+        "#;
+        let trials = parse_trials(sample);
+        assert_eq!(trials.len(), 2);
+        assert_eq!(trials[0].name, "Initial");
+        assert_eq!(trials[0].beams.len(), 1);
+        assert_eq!(trials[0].beams[0].name, "Beam_1");
+        assert_eq!(trials[0].prescriptions[0].name, "Prescription_1");
+        assert_eq!(trials[1].name, "Boost");
+        assert_eq!(trials[1].beams[0].name, "Beam_2");
+        assert_eq!(trials[1].prescriptions[0].name, "Prescription_2");
     }
 
     #[test]
