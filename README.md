@@ -6,9 +6,9 @@
 > standard DICOM RT (CT / RTSTRUCT / RTPLAN / RTDOSE), and extracting
 > dose-volume histograms (DVH).
 
-PMS 是 PMS 的裁剪与重建版本：**只保留「解析 + 转换 + DVH 提取」**，去掉了
-备份/恢复等平台功能，并对 PMS 中移植自 Pinnacle 的 Cliff 解析与
-BEV/DRR/DVH 计算技术进行**独立重写**，不复制其实现。
+PMS 读取 TPS 计划数据并写出标准 DICOM RT（CT / RTSTRUCT / RTPLAN /
+RTDOSE），提取剂量体积直方图（DVH）。Pinnacle 的 Cliff 解析与
+BEV/DRR/DVH 计算均为**独立实现**。
 
 ## Positioning / 定位
 
@@ -18,11 +18,10 @@ BEV/DRR/DVH 计算技术进行**独立重写**，不复制其实现。
 
 ### Scope / 范围
 
-- 除 Pinnacle 外的 TPS reader（RayStation / Monaco / TOMO / Eclipse / TaiChi /
-  Venus）**迁移保持原实现不变**。
-- Pinnacle **只支持本地数据源**：本地 `.tar` 归档或裸患者文件夹；**不连接
-  服务器**（去掉 SSH/FTP/Postgres 采集）。
-- 转换交互（GUI 阶段）**仅保留「选择数据源 → 转换」**，去除筛选等复杂功能。
+- 支持多 TPS reader：RayStation / Monaco / TOMO / Eclipse / TaiChi / Venus。
+- Pinnacle 只支持本地数据源：本地 `.tar` 归档或裸患者文件夹，不连接服务器
+  （去掉 SSH/FTP/Postgres 采集）。
+- 转换交互（GUI 阶段）仅保留「选择数据源 → 转换」，去除筛选等复杂功能。
 - 不提供备份/恢复功能。
 
 ## Repository layout / 目录结构
@@ -34,12 +33,12 @@ rust/                Rust workspace（后端算法与转换编排）
   dvh/               DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
   archive/           源 ZIP 成员命名归一化（TPS reader 共用）
   pinnacle/          Pinnacle（Cliff）clean-room 解析：图像集 + 计划 + 剂量
-  raystation/        RayStation 源解析（迁移，保持不变）
-  monaco/            Monaco 源解析（迁移，保持不变）
-  tomo/              TomoTherapy 源解析（迁移，保持不变）
-  eclipse/           Eclipse SQL 快照源解析（迁移，保持不变）
-  taichi/            TaiChiPro 源解析（迁移，保持不变）
-  venusx/            VenusX 源解析（迁移，保持不变）
+  raystation/        RayStation 源解析
+  monaco/            Monaco 源解析
+  tomo/              TomoTherapy 源解析
+  eclipse/           Eclipse SQL 快照源解析
+  taichi/            TaiChiPro 源解析
+  venusx/            VenusX 源解析
   cli/               pms 命令行入口
   node-addon/        N-API 插件（Rust 内核 → Node 调用，过渡期）
 app/                 Vue 3 + Ant Design Vue 前端 + Node 服务层
@@ -78,8 +77,8 @@ cargo test --workspace
 cd app
 npm install
 npm run build      # 构建 Vue 前端到 app/dist
-npm test           # 运行纯 Node 移植的测试
-npm start          # 启动服务（唯一入口，无 exe）
+npm test           # 运行 Node 测试
+npm start          # 启动服务
 ```
 
 > ⚠️ 不再提供 `pms` 命令行二进制（不产生 exe）。下文各章节中的 `pms ...`
@@ -180,8 +179,7 @@ pms pinnacle rtdose --input <patient-dir> --output rtdose.dcm --plan 0
 pms drr --input <CT 目录> --output drr.pgm --gantry 90 --width 256 --height 256
 ```
 
-DRR 由 `drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转矩阵），
-不复制 PMS 的 viewer 实现。
+DRR 由 `drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转矩阵）。
 
 ## BEV / 束眼视图
 
@@ -191,8 +189,7 @@ DRR 由 `drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转�
 pms bev --input rtplan.dcm --beam 1
 ```
 
-BEV 由 `bev` crate 独立实现（bank-major MLC 拆分 + 铅门/MLC 投影），
-不复制 PMS 的 viewer 实现。
+BEV 由 `bev` crate 独立实现（bank-major MLC 拆分 + 铅门/MLC 投影）。
 
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
@@ -213,12 +210,12 @@ pms dvh from-dicom --dose rtdose.dcm --structure rtstruct.dcm --roi GTV --roi "S
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | P0 | 仓库 + workspace + CI | ✅ |
-| P1 | `common` / `dicom` 复用落地 | ✅ |
+| P1 | `common` / `dicom` 落地 | ✅ |
 | P2 | `dvh` 独立 DVH 提取 | ✅ |
-| P3 | Pinnacle Cliff 解析（clean-room 重写，仅本地） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
+| P3 | Pinnacle Cliff 解析（clean-room） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
 | P4 | `pms convert`：TPS → DICOM RT 主链 | ✅ Pinnacle 全链路 |
-| P5 | 其余 TPS reader（迁移保持不变） | ✅ 6 reader 已迁移 |
-| P6 | BEV / DRR / GUI（独立重实现） | 🔶 DRR + BEV 已实现 |
+| P5 | 其余 TPS reader | ✅ 6 reader 已就绪 |
+| P6 | BEV / DRR / GUI（独立实现） | 🔶 DRR + BEV 已实现 |
 
 详见 [ROADMAP.md](ROADMAP.md)。
 

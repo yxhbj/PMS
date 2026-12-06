@@ -4,7 +4,7 @@
 //! RayStation image payload and translate it into neutral export-model
 //! structures (`ExportImageSliceRef`/`ExportImageLookupEntry`), plus a thin
 //! decode-blocker gate. They are orchestration (they name export-model types),
-//! so they live in `pms-convert` rather than in `raystation-reader`.
+//! so they live in the `convert` crate rather than in `raystation`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

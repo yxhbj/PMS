@@ -1,9 +1,6 @@
 //! Other-TPS conversion orchestration (RayStation, Monaco, TOMO, Eclipse,
 //! TaiChiPro, VenusX). Pinnacle conversion lives in `pinnacle` and is not
 //! part of this crate.
-//!
-//! Migrated as-is from the proprietary PMS codebase; these pre-existing
-//! stylistic lints are preserved to avoid altering the original logic.
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::collapsible_if,

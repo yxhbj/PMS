@@ -13,7 +13,7 @@ use crate::{format_dicom_decimal, generate_dicom_series_uid};
 
 const G_TRANSFER_SYNTAX_UID: &str = "1.2.840.10008.1.2";
 const G_IMPLEMENTATION_CLASS_UID: &str = "1.2.826.0.1.3680043.8.498.75006884747854523615841001";
-const IMPLEMENTATION_VERSION_NAME: &str = "PMS_01_05";
+const IMPLEMENTATION_VERSION_NAME: &str = "PMS_01_00";
 const SPECIFIC_CHARACTER_SET: &str = "ISO_IR 192";
 const INSTANCE_CREATION_TIME: &str = "000000";
 const MANUFACTURER: &str = "CHTech";
@@ -1866,7 +1866,7 @@ pub fn write_rtplan_file_with_policy(
                 .media_storage_sop_instance_uid(&request.plan_instance_uid)
                 .implementation_class_uid(&dicom_meta.implementation_class_uid)
                 .implementation_version_name(if policy.object_metadata.is_some() {
-                    "PMS_RUST_01_00"
+                    "PMS_01_00"
                 } else {
                     &dicom_meta.implementation_version_name
                 }),

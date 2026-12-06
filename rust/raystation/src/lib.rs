@@ -4,8 +4,6 @@
 //! metadata model. It intentionally does not parse SQLite/XML/payload sources
 //! itself, depend on the conversion pipeline, or create DICOM.
 
-// Migrated as-is from the proprietary PMS codebase; these pre-existing
-// stylistic lints are preserved to avoid altering the original logic.
 #![allow(
     clippy::if_same_then_else,
     clippy::needless_range_loop,

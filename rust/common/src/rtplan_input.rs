@@ -1,8 +1,8 @@
 //! Neutral RTPLAN source-model input types.
 //!
 //! These are the typed inputs produced by TPS readers (Eclipse, Pinnacle,
-//! Monaco, TOMO, RayStation) and consumed by `pms-dicom-export`. Keeping them
-//! in the domain crate avoids a writer-dependent source model.
+//! Monaco, TOMO, RayStation) and consumed by the DICOM RTPLAN writer. Keeping
+//! them in the domain crate avoids a writer-dependent source model.
 
 use serde::{Deserialize, Serialize};
 

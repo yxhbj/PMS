@@ -2,10 +2,8 @@
 //!
 //! This crate recognizes Monaco-shaped files and directories while keeping
 //! archive inventory and payload parsing in the future reader implementation.
-//! It has no dependency on `pms-cli`, DICOM export, or Viewer code.
+//! It has no dependency on the CLI, DICOM export, or Viewer code.
 
-// Migrated as-is from the proprietary PMS codebase; these pre-existing
-// stylistic lints are preserved to avoid altering the original logic.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::too_many_arguments)]
 
 use std::fs;

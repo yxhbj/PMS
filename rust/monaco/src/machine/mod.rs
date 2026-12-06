@@ -4,8 +4,8 @@
 //! installation root: `XVMC/linac.bdt`, `MlcGeometry.xml`, `spectrum`,
 //! `meas/pr*`, `meas/ocrr.*`/`ocdr.*`, `op`, and `MonPB/linac.RPB`. This module
 //! decodes those members into the `gemini-monaco-machine-archive-inventory.v1`
-//! evidence contract so PMS can inspect commissioned geometry and measurements
-//! without re-deriving them.
+//! evidence contract so the conversion pipeline can inspect commissioned
+//! geometry and measurements without re-deriving them.
 //!
 //! The parser is intentionally conservative: every member is bound by SHA-256,
 //! native units are never relabelled, and the output is declared

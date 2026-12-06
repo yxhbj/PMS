@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::ffi::OsString;
 
-pub const USAGE: &str = "Usage:\n  pms-cli <input-path> <output-dir> [--modalities=CT,MR,...] [--patient-mrn=MRN] [--patient-path=Institution_2/Mount_0/Patient_1516]... [--patient-path-file=PATH] [--plan-ids=0,2] [--trial-names=Trial_1,VMAT] [--rtdose-exports=auto|plan,beam,fraction] [--image-export=auto|prefer-original|prefer-synthetic|synthetic-only] [--coordinate-space=auto|dicom|internal] [--write-geometry-diagnostics] [--anonymize] [--license-key=JSON|--license-file=PATH|--license-db=PATH]\n";
+pub const USAGE: &str = "Usage:\n  pms <input-path> <output-dir> [--modalities=CT,MR,...] [--patient-mrn=MRN] [--patient-path=Institution_2/Mount_0/Patient_1516]... [--patient-path-file=PATH] [--plan-ids=0,2] [--trial-names=Trial_1,VMAT] [--rtdose-exports=auto|plan,beam,fraction] [--image-export=auto|prefer-original|prefer-synthetic|synthetic-only] [--coordinate-space=auto|dicom|internal] [--write-geometry-diagnostics] [--anonymize] [--license-key=JSON|--license-file=PATH|--license-db=PATH]\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RtDoseExportMode {

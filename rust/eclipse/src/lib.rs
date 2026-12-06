@@ -4,8 +4,6 @@
 //! reports the source evidence still required by a parser. It intentionally
 //! does not parse snapshot JSON, read DICOM, or depend on CLI and Viewer code.
 
-// Migrated as-is from the proprietary PMS codebase; this pre-existing
-// stylistic lint is preserved to avoid altering the original logic.
 #![allow(clippy::unnecessary_unwrap)]
 
 use std::fs;

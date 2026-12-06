@@ -25,8 +25,8 @@
 //! are decoded. Observed square/isotropic axial geometry can be projected using
 //! source fields alone. Observed model collections expose explicit image/volume
 //! and counted control-ROI membership, with context-specific ROI properties,
-//! for UID-selected diagnostics and research CT/RTSTRUCT writing in
-//! `pms-convert`. A counted audit prefix exposes historical events and patient
+//! for UID-selected diagnostics and research CT/RTSTRUCT writing in the
+//! `convert` crate. A counted audit prefix exposes historical events and patient
 //! save evidence, not current model approval. Source study/series/frame identities
 //! and series plane bounds are decoded. Counted arc collections expose source
 //! control points and HFS geometry. Sequential plan metadata and counted beam

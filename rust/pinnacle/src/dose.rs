@@ -121,7 +121,7 @@ pub fn machine_dose_per_mu(path: &Path) -> Result<std::collections::HashMap<Stri
 /// `Set Monitor Units` prescription the MU is the prescription total times the
 /// beam weight (stored as percent); for a `Prescribe` plan the MU is derived
 /// from `MonitorUnitInfo` (prescription dose over normalized dose scaled by the
-/// machine's calibration dose-per-MU), mirroring PMS.
+/// machine's calibration dose-per-MU).
 pub fn beam_monitor_units(
     beam: &crate::trial::Beam,
     prescription: Option<&crate::trial::Prescription>,

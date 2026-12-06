@@ -2,10 +2,10 @@
 // queue and viewer API, driving the Rust kernels through the N-API addon
 // (node_addon.node). Run with `npm start` (no .exe involved).
 //
-// Queue model (mirrors PMS): a conversion TASK is the whole source -> output
-// job; each patient/archive is an ITEM under that task. Tasks run FIFO, one at
-// a time; a task's items run concurrently (PMS_CONCURRENCY workers). Tasks and
-// items persist in SQLite and resume after a restart.
+// Queue model: a conversion TASK is the whole source -> output job; each
+// patient/archive is an ITEM under that task. Tasks run FIFO, one at a time;
+// a task's items run concurrently (PMS_CONCURRENCY workers). Tasks and items
+// persist in SQLite and resume after a restart.
 import http from 'http'
 import fs from 'node:fs'
 import path from 'node:path'
