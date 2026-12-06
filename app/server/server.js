@@ -477,6 +477,35 @@ async function handleApi (req, res, url) {
     return json(res, result)
   }
 
+  if (url === '/api/viewer-ortho') {
+    const result = JSON.parse(addon.renderOrthogonal(
+      value.ctDir || '',
+      value.axis || 'axial',
+      Number(value.index ?? -1),
+      value.rtdose || null,
+      value.rtstruct || null,
+      Number(value.window ?? 400),
+      Number(value.level ?? 40)
+    ))
+    return json(res, result)
+  }
+
+  if (url === '/api/list-beams') {
+    try {
+      return json(res, { ok: true, beams: JSON.parse(addon.listBeams(value.rtplan || '')) })
+    } catch (error) {
+      return json(res, { ok: false, error: String(error) })
+    }
+  }
+
+  if (url === '/api/plan-info') {
+    try {
+      return json(res, { ok: true, info: JSON.parse(addon.planInfo(value.rtplan || '')) })
+    } catch (error) {
+      return json(res, { ok: false, error: String(error) })
+    }
+  }
+
   if (url === '/api/native-pick') {
     const picked = addon.nativePick(value.kind || 'folder', value.start || '')
     return json(res, picked ? { ok: true, path: picked } : { ok: true, cancelled: true })

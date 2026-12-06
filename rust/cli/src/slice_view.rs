@@ -401,3 +401,272 @@ fn draw_rect_outline(
     draw_line(rgba, width, height, (x1, y1), (x0, y1), color);
     draw_line(rgba, width, height, (x0, y1), (x0, y0), color);
 }
+
+/// Orthogonal MPR (multi-planar reconstruction) slice orientation.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MprAxis {
+    Axial,
+    Coronal,
+    Sagittal,
+}
+
+impl MprAxis {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "axial" => Some(Self::Axial),
+            "coronal" => Some(Self::Coronal),
+            "sagittal" => Some(Self::Sagittal),
+            _ => None,
+        }
+    }
+}
+
+/// Renders an axial, coronal or sagittal slice of the CT volume with the
+/// window/level grayscale, optional dose colorwash and ROI contour overlay.
+#[allow(clippy::too_many_arguments)]
+pub fn render_mpr_slice(
+    volume: &drr::CtVolume,
+    axis: MprAxis,
+    index: usize,
+    window: f64,
+    level: f64,
+    dose: Option<&DoseGrid>,
+    rois: Option<&[Roi]>,
+    roi_filter: &[String],
+) -> SliceRender {
+    match axis {
+        MprAxis::Axial => render_ct_slice(volume, index, window, level, dose, rois, roi_filter),
+        MprAxis::Coronal => render_coronal(volume, index, window, level, dose, rois, roi_filter),
+        MprAxis::Sagittal => render_sagittal(volume, index, window, level, dose, rois, roi_filter),
+    }
+}
+
+fn render_coronal(
+    volume: &drr::CtVolume,
+    y_index: usize,
+    window: f64,
+    level: f64,
+    dose: Option<&DoseGrid>,
+    rois: Option<&[Roi]>,
+    roi_filter: &[String],
+) -> SliceRender {
+    let y = y_index.min((volume.rows - 1) as usize);
+    let cols = volume.columns as usize;
+    let rows_out = volume.slices as usize;
+    let frame = cols * rows_out;
+    let mut rgba = vec![0u8; frame * 4];
+    for z in 0..rows_out {
+        let src = z * (volume.rows * volume.columns) as usize + y * volume.columns as usize;
+        let out_row = rows_out - 1 - z;
+        for x in 0..cols {
+            let gray = window_level_gray(f64::from(volume.voxels[src + x]), window, level);
+            let offset = (out_row * cols + x) * 4;
+            rgba[offset] = gray;
+            rgba[offset + 1] = gray;
+            rgba[offset + 2] = gray;
+            rgba[offset + 3] = 255;
+        }
+    }
+
+    let y_mm = volume.origin_mm[1] + y as f64 * volume.spacing_mm[1];
+    if let Some(grid) = dose {
+        overlay_dose_coronal(&mut rgba, volume, grid, y_mm);
+    }
+    if let Some(rois) = rois {
+        let tolerance = volume.spacing_mm[1] * 0.6;
+        for (roi_index, roi) in rois.iter().enumerate() {
+            if !roi_filter.is_empty() && !roi_filter.iter().any(|name| name == &roi.name) {
+                continue;
+            }
+            let color = roi.color.unwrap_or_else(|| roi_color(roi_index));
+            for contour in &roi.contours {
+                overlay_contour_mpr(&mut rgba, volume, contour, 1, y_mm, tolerance, color);
+            }
+        }
+    }
+
+    SliceRender {
+        rgba,
+        width: volume.columns,
+        height: volume.slices,
+    }
+}
+
+fn render_sagittal(
+    volume: &drr::CtVolume,
+    x_index: usize,
+    window: f64,
+    level: f64,
+    dose: Option<&DoseGrid>,
+    rois: Option<&[Roi]>,
+    roi_filter: &[String],
+) -> SliceRender {
+    let x = x_index.min((volume.columns - 1) as usize);
+    let rows_out = volume.rows as usize;
+    let height = volume.slices as usize;
+    let frame = rows_out * height;
+    let mut rgba = vec![0u8; frame * 4];
+    for z in 0..height {
+        let src = z * (volume.rows * volume.columns) as usize;
+        let out_row = height - 1 - z;
+        for y in 0..rows_out {
+            let gray = window_level_gray(
+                f64::from(volume.voxels[src + y * volume.columns as usize + x]),
+                window,
+                level,
+            );
+            let offset = (out_row * rows_out + y) * 4;
+            rgba[offset] = gray;
+            rgba[offset + 1] = gray;
+            rgba[offset + 2] = gray;
+            rgba[offset + 3] = 255;
+        }
+    }
+
+    let x_mm = volume.origin_mm[0] + x as f64 * volume.spacing_mm[0];
+    if let Some(grid) = dose {
+        overlay_dose_sagittal(&mut rgba, volume, grid, x_mm);
+    }
+    if let Some(rois) = rois {
+        let tolerance = volume.spacing_mm[0] * 0.6;
+        for (roi_index, roi) in rois.iter().enumerate() {
+            if !roi_filter.is_empty() && !roi_filter.iter().any(|name| name == &roi.name) {
+                continue;
+            }
+            let color = roi.color.unwrap_or_else(|| roi_color(roi_index));
+            for contour in &roi.contours {
+                overlay_contour_mpr(&mut rgba, volume, contour, 2, x_mm, tolerance, color);
+            }
+        }
+    }
+
+    SliceRender {
+        rgba,
+        width: volume.rows,
+        height: volume.slices,
+    }
+}
+
+fn overlay_dose_coronal(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid, y_mm: f64) {
+    let max_dose = grid.values.iter().copied().fold(0.0f32, f32::max);
+    if max_dose <= 0.0 {
+        return;
+    }
+    let cols = volume.columns as usize;
+    let rows_out = volume.slices as usize;
+    for z in 0..rows_out {
+        let z_mm = volume.origin_mm[2] + z as f64 * volume.spacing_mm[2];
+        let out_row = rows_out - 1 - z;
+        for x in 0..cols {
+            let x_mm = volume.origin_mm[0] + x as f64 * volume.spacing_mm[0];
+            let dose = sample_dose(grid, x_mm, y_mm, z_mm);
+            if dose <= 0.0 {
+                continue;
+            }
+            let t = (dose / f64::from(max_dose)).clamp(0.0, 1.0);
+            let (r, g, b) = dose_color(t);
+            let offset = (out_row * cols + x) * 4;
+            let alpha = 0.45;
+            rgba[offset] = blend(rgba[offset], r, alpha);
+            rgba[offset + 1] = blend(rgba[offset + 1], g, alpha);
+            rgba[offset + 2] = blend(rgba[offset + 2], b, alpha);
+        }
+    }
+}
+
+fn overlay_dose_sagittal(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid, x_mm: f64) {
+    let max_dose = grid.values.iter().copied().fold(0.0f32, f32::max);
+    if max_dose <= 0.0 {
+        return;
+    }
+    let cols = volume.rows as usize;
+    let rows_out = volume.slices as usize;
+    for z in 0..rows_out {
+        let z_mm = volume.origin_mm[2] + z as f64 * volume.spacing_mm[2];
+        let out_row = rows_out - 1 - z;
+        for y in 0..cols {
+            let y_mm = volume.origin_mm[1] + y as f64 * volume.spacing_mm[1];
+            let dose = sample_dose(grid, x_mm, y_mm, z_mm);
+            if dose <= 0.0 {
+                continue;
+            }
+            let t = (dose / f64::from(max_dose)).clamp(0.0, 1.0);
+            let (r, g, b) = dose_color(t);
+            let offset = (out_row * cols + y) * 4;
+            let alpha = 0.45;
+            rgba[offset] = blend(rgba[offset], r, alpha);
+            rgba[offset + 1] = blend(rgba[offset + 1], g, alpha);
+            rgba[offset + 2] = blend(rgba[offset + 2], b, alpha);
+        }
+    }
+}
+
+/// Draws the intersection of a contour polygon with an orthogonal plane
+/// (`axis`: 1 = coronal / y-fixed, 2 = sagittal / x-fixed) as small markers.
+fn overlay_contour_mpr(
+    rgba: &mut [u8],
+    volume: &drr::CtVolume,
+    contour: &Contour,
+    axis: u32,
+    plane_mm: f64,
+    tolerance: f64,
+    color: [u8; 3],
+) {
+    let width = if axis == 1 {
+        volume.columns
+    } else {
+        volume.rows
+    };
+    let height = volume.slices;
+    let points = &contour.points;
+    let n = points.len();
+    if n < 2 {
+        return;
+    }
+
+    let project = |p: [f64; 3]| -> (f64, f64) {
+        let z_index = (p[2] - volume.origin_mm[2]) / volume.spacing_mm[2];
+        let row = (height as f64 - 1.0) - z_index;
+        let col = if axis == 1 {
+            (p[0] - volume.origin_mm[0]) / volume.spacing_mm[0]
+        } else {
+            (p[1] - volume.origin_mm[1]) / volume.spacing_mm[1]
+        };
+        (col, row)
+    };
+
+    let mut hits = Vec::new();
+    for index in 0..n {
+        let a = points[index];
+        let b = points[(index + 1) % n];
+        let (va, vb) = if axis == 1 {
+            (a[1], b[1])
+        } else {
+            (a[0], b[0])
+        };
+        if (va - plane_mm).abs() <= tolerance && (vb - plane_mm).abs() <= tolerance {
+            let (pa, pb) = (project(a), project(b));
+            draw_line(rgba, width, height, pa, pb, color);
+            continue;
+        }
+        if (va - plane_mm) * (vb - plane_mm) < 0.0 {
+            let t = (plane_mm - va) / (vb - va);
+            hits.push([
+                a[0] + t * (b[0] - a[0]),
+                a[1] + t * (b[1] - a[1]),
+                a[2] + t * (b[2] - a[2]),
+            ]);
+        }
+    }
+
+    for p in hits {
+        let (col, row) = project(p);
+        let cx = col.round() as i64;
+        let cy = row.round() as i64;
+        for dx in 0..2 {
+            for dy in 0..2 {
+                set_pixel(rgba, width, height, cx + dx, cy + dy, color);
+            }
+        }
+    }
+}

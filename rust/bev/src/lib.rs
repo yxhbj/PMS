@@ -318,6 +318,94 @@ fn jaw_pair_from(devices: &[InMemDicomObject], device_type: &str) -> Option<(f64
     Some((values[0], values[1]))
 }
 
+const BEAM_NAME: Tag = Tag(0x300A, 0x00C2);
+const BEAM_TYPE: Tag = Tag(0x300A, 0x00C4);
+const FINAL_CUMULATIVE_METERSET_WEIGHT: Tag = Tag(0x300A, 0x010E);
+const NOMINAL_BEAM_ENERGY: Tag = Tag(0x300A, 0x0114);
+const CUMULATIVE_METERSET_WEIGHT: Tag = Tag(0x300A, 0x0134);
+
+/// Metadata for one beam in an RT Plan, used to populate the BEV beam list
+/// and beam-detail panel.
+#[derive(Debug, Clone, Serialize)]
+pub struct BeamInfo {
+    pub beam_number: usize,
+    pub beam_name: String,
+    pub beam_type: String,
+    pub nominal_energy: String,
+    pub gantry_deg: f64,
+    pub collimator_deg: f64,
+    pub couch_deg: f64,
+    pub final_meterset_weight: f64,
+    pub number_of_control_points: usize,
+    pub number_of_leaf_jaw_pairs: usize,
+    pub jaw_x1: f64,
+    pub jaw_x2: f64,
+    pub jaw_y1: f64,
+    pub jaw_y2: f64,
+}
+
+/// Lists every beam in the RT Plan with its geometric and collimation setup.
+pub fn list_beams(rtplan_path: &Path) -> Result<Vec<BeamInfo>, String> {
+    let object = open_file(rtplan_path)
+        .map_err(|error| format!("failed to open RTPLAN {}: {error}", rtplan_path.display()))?;
+    let beams = seq_items(&object, BEAM_SEQUENCE)?;
+
+    let mut result = Vec::new();
+    for beam in beams {
+        let beam_number = elem_str(beam, BEAM_NUMBER)
+            .ok()
+            .and_then(|text| text.parse::<usize>().ok())
+            .unwrap_or(0);
+
+        let control_points = seq_items(beam, CONTROL_POINT_SEQUENCE).unwrap_or_default();
+        let first_cp = control_points
+            .first()
+            .ok_or_else(|| format!("beam {beam_number} has no control points"))?;
+        let first_cp_devices =
+            seq_items(first_cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE).unwrap_or_default();
+
+        let beam_devices = seq_items(beam, BEAM_LIMITING_DEVICE_SEQUENCE).unwrap_or_default();
+        let number_of_leaf_jaw_pairs = find_device(beam_devices, "MLCX")
+            .and_then(|device| {
+                elem_str(device, NUMBER_OF_LEAF_JAW_PAIRS)
+                    .ok()
+                    .and_then(|text| text.parse::<usize>().ok())
+            })
+            .unwrap_or(0);
+
+        let (jaw_x1, jaw_x2) = jaw_pair_from(first_cp_devices, "ASYMX").unwrap_or((0.0, 0.0));
+        let (jaw_y1, jaw_y2) = jaw_pair_from(first_cp_devices, "ASYMY").unwrap_or((0.0, 0.0));
+
+        // Prefer the beam-level final weight, otherwise fall back to the last
+        // control point's cumulative weight.
+        let final_meterset_weight = elem_float(beam, FINAL_CUMULATIVE_METERSET_WEIGHT)
+            .or_else(|| {
+                control_points
+                    .last()
+                    .and_then(|cp| elem_float(cp, CUMULATIVE_METERSET_WEIGHT))
+            })
+            .unwrap_or(0.0);
+
+        result.push(BeamInfo {
+            beam_number,
+            beam_name: elem_str(beam, BEAM_NAME).unwrap_or_default(),
+            beam_type: elem_str(beam, BEAM_TYPE).unwrap_or_default(),
+            nominal_energy: elem_str(first_cp, NOMINAL_BEAM_ENERGY).unwrap_or_default(),
+            gantry_deg: elem_float(first_cp, GANTRY_ANGLE).unwrap_or(0.0),
+            collimator_deg: elem_float(first_cp, BEAM_LIMITING_DEVICE_ANGLE).unwrap_or(0.0),
+            couch_deg: elem_float(first_cp, PATIENT_SUPPORT_ANGLE).unwrap_or(0.0),
+            final_meterset_weight,
+            number_of_control_points: control_points.len(),
+            number_of_leaf_jaw_pairs,
+            jaw_x1,
+            jaw_x2,
+            jaw_y1,
+            jaw_y2,
+        });
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

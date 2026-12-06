@@ -79,10 +79,15 @@ const viewer = reactive({
   bev: null,
   bevUrl: null,
   sliceUrl: null,
+  coronalUrl: null,
+  sagittalUrl: null,
   sliceIndex: 0,
   loading: false,
   error: '',
-  beam: 1
+  beam: 1,
+  beams: [],
+  beamInfo: null,
+  planInfo: null
 })
 
 const columns = [
@@ -362,7 +367,13 @@ async function openResultViewer (row) {
   viewer.bev = null
   viewer.bevUrl = null
   viewer.sliceUrl = null
+  viewer.coronalUrl = null
+  viewer.sagittalUrl = null
   viewer.sliceIndex = 0
+  viewer.beam = 1
+  viewer.beams = []
+  viewer.beamInfo = null
+  viewer.planInfo = null
   viewer.error = ''
   loadViewerTab()
 }
@@ -396,27 +407,53 @@ async function loadViewerTab () {
   if (!viewer.inputs) return
   viewer.loading = true
   viewer.error = ''
-  viewer.dvh = null
-  viewer.bev = null
-  viewer.bevUrl = null
   try {
     if (viewer.tab === 'ct') {
       if (!viewer.inputs.ctDir) { viewer.error = '输出中未找到 CT 目录'; return }
-      const result = await api('viewer-slice', {
-        ctDir: viewer.inputs.ctDir,
-        index: viewer.sliceIndex,
-        rtdose: viewer.inputs.rtdose,
-        rtstruct: viewer.inputs.rtstruct
-      })
-      if (!result.ok) viewer.error = result.error
-      else viewer.sliceUrl = 'data:image/png;base64,' + result.png
+      const [axial, coronal, sagittal] = await Promise.all([
+        api('viewer-slice', {
+          ctDir: viewer.inputs.ctDir,
+          index: viewer.sliceIndex,
+          rtdose: viewer.inputs.rtdose,
+          rtstruct: viewer.inputs.rtstruct
+        }),
+        api('viewer-ortho', {
+          ctDir: viewer.inputs.ctDir,
+          axis: 'coronal',
+          index: -1,
+          rtdose: viewer.inputs.rtdose,
+          rtstruct: viewer.inputs.rtstruct
+        }),
+        api('viewer-ortho', {
+          ctDir: viewer.inputs.ctDir,
+          axis: 'sagittal',
+          index: -1,
+          rtdose: viewer.inputs.rtdose,
+          rtstruct: viewer.inputs.rtstruct
+        })
+      ])
+      if (!axial.ok) viewer.error = axial.error
+      else viewer.sliceUrl = 'data:image/png;base64,' + axial.png
+      if (coronal.ok) viewer.coronalUrl = 'data:image/png;base64,' + coronal.png
+      if (sagittal.ok) viewer.sagittalUrl = 'data:image/png;base64,' + sagittal.png
     } else if (viewer.tab === 'dvh') {
       if (!viewer.inputs.rtdose || !viewer.inputs.rtstruct) { viewer.error = '输出中未找到 RTDOSE / RTSTRUCT 文件'; return }
-      const result = await api('viewer-dvh', { rtdose: viewer.inputs.rtdose, rtstruct: viewer.inputs.rtstruct })
-      if (!result.ok) viewer.error = result.error
-      else viewer.dvh = result.data
+      const [dvh, plan] = await Promise.all([
+        api('viewer-dvh', { rtdose: viewer.inputs.rtdose, rtstruct: viewer.inputs.rtstruct }),
+        viewer.inputs.rtplan ? api('plan-info', { rtplan: viewer.inputs.rtplan }) : Promise.resolve(null)
+      ])
+      if (!dvh.ok) viewer.error = dvh.error
+      else viewer.dvh = dvh.data
+      if (plan && plan.ok) viewer.planInfo = plan.info
     } else if (viewer.tab === 'bev') {
       if (!viewer.inputs.rtplan) { viewer.error = '输出中未找到 RTPLAN 文件'; return }
+      if (!viewer.beams.length) {
+        const beams = await api('list-beams', { rtplan: viewer.inputs.rtplan })
+        if (beams.ok) {
+          viewer.beams = beams.beams || []
+          viewer.beamInfo = viewer.beams.find((b) => b.beam_number === viewer.beam) || null
+        }
+      }
       const result = await api('viewer-bev', {
         rtplan: viewer.inputs.rtplan,
         beam: viewer.beam,
@@ -424,7 +461,6 @@ async function loadViewerTab () {
       })
       if (!result.ok) viewer.error = result.error
       else if (result.png) viewer.bevUrl = 'data:image/png;base64,' + result.png
-      else viewer.bev = result.aperture
     }
   } finally {
     viewer.loading = false
@@ -436,11 +472,38 @@ function onViewerTab (key) {
   loadViewerTab()
 }
 
+async function selectBeam (beam) {
+  viewer.beam = beam.beam_number
+  viewer.beamInfo = beam
+  await loadViewerTab()
+}
+
+const dvhColumns = [
+  { title: 'ROI', key: 'roi', ellipsis: true },
+  { title: 'D98', key: 'd98', width: 70 },
+  { title: 'D95', key: 'd95', width: 70 },
+  { title: 'D50', key: 'd50', width: 70 },
+  { title: 'D2', key: 'd2', width: 70 },
+  { title: '平均', key: 'mean', width: 70 }
+]
+
+const dvhRows = computed(() => {
+  const results = (viewer.dvh && viewer.dvh.results) || []
+  return results.map((r) => ({
+    roi: r.roi_name,
+    d98: r.d98 != null ? r.d98.toFixed(2) : '-',
+    d95: r.d95 != null ? r.d95.toFixed(2) : '-',
+    d50: r.d50 != null ? r.d50.toFixed(2) : '-',
+    d2: r.d2 != null ? r.d2.toFixed(2) : '-',
+    mean: r.mean_dose != null ? r.mean_dose.toFixed(2) : '-'
+  }))
+})
+
 const dvhSvg = computed(() => {
   const results = (viewer.dvh && viewer.dvh.results) || []
   if (!results.length) return ''
   const W = 760
-  const H = 640
+  const H = 760
   const padL = 62
   const padB = 46
   const padT = 18
@@ -471,7 +534,7 @@ const dvhSvg = computed(() => {
   for (let d = 0; d <= maxDose + 1e-9; d += maxDose / 5) {
     xTicks += `<text x="${x(d)}" y="${H - padB + 18}" text-anchor="middle" font-size="11" fill="#8b949e">${d.toFixed(1)}</text>`
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" style="width:100%;background:#0d1117;border-radius:6px">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" style="width:100%;height:100%;background:#0d1117">
     <text x="${padL}" y="${padT - 2}" font-size="11" fill="#8b949e">体积百分比</text>
     <text x="${(W - padL - padR) / 2 + padL}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#8b949e">剂量 (Gy)</text>
     ${yTicks}${xTicks}${polylines}${legend}
@@ -495,7 +558,7 @@ const bevSvg = computed(() => {
   })
   const jaws = `<rect x="${X(a.jaw_x1).toFixed(1)}" y="${Y(a.jaw_y2).toFixed(1)}" width="${((a.jaw_x2 - a.jaw_x1) * scale).toFixed(1)}" height="${((a.jaw_y2 - a.jaw_y1) * scale).toFixed(1)}" fill="none" stroke="#f0883e" stroke-width="2.5"/>`
   const cross = `<line x1="${cx}" y1="0" x2="${cx}" y2="${size}" stroke="#30363d"/><line x1="0" y1="${cy}" x2="${size}" y2="${cy}" stroke="#30363d"/>`
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" style="width:100%;max-width:${size}px;background:#0d1117;border-radius:6px">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" style="width:100%;height:100%;background:#0d1117">
     ${cross}${leaves}${jaws}
     <text x="${cx + 6}" y="${cy - 6}" font-size="12" fill="#8b949e">X1=${a.jaw_x1.toFixed(1)} / X2=${a.jaw_x2.toFixed(1)} / Y1=${a.jaw_y1.toFixed(1)} / Y2=${a.jaw_y2.toFixed(1)} mm</text>
   </svg>`
@@ -655,79 +718,148 @@ onBeforeUnmount(() => {
           />
 
           <template v-else-if="rightPanel.mode === 'source'">
-            <a-spin :spinning="rightPanel.patientsLoading">
-              <ul v-if="rightPanel.patients.length" class="patient-list">
-                <li v-for="p in rightPanel.patients" :key="p.path">
-                  <span class="patient-name">{{ p.name }}</span>
-                  <span class="patient-path">{{ p.path }}</span>
-                </li>
-              </ul>
-              <a-empty v-else-if="!rightPanel.patientsLoading" description="未找到患者 / 备份文件" />
-            </a-spin>
+            <div class="right-detail">
+              <a-spin :spinning="rightPanel.patientsLoading">
+                <ul v-if="rightPanel.patients.length" class="patient-list">
+                  <li v-for="p in rightPanel.patients" :key="p.path">
+                    <span class="patient-name">{{ p.name }}</span>
+                    <span class="patient-path">{{ p.path }}</span>
+                  </li>
+                </ul>
+                <a-empty v-else-if="!rightPanel.patientsLoading" description="未找到患者 / 备份文件" />
+              </a-spin>
+            </div>
           </template>
 
           <template v-else-if="rightPanel.mode === 'task'">
-            <div class="queue-summary">
-              进度 {{ rightPanel.task.completed + rightPanel.task.failed }}/{{ rightPanel.task.total }}
-              <span v-if="rightPanel.task.failed"> · 失败 {{ rightPanel.task.failed }}</span>
+            <div class="right-detail">
+              <div class="queue-summary">
+                进度 {{ rightPanel.task.completed + rightPanel.task.failed }}/{{ rightPanel.task.total }}
+                <span v-if="rightPanel.task.failed"> · 失败 {{ rightPanel.task.failed }}</span>
+              </div>
+              <a-progress
+                :percent="rightPanel.task.total ? Math.round((rightPanel.task.completed + rightPanel.task.failed) / rightPanel.task.total * 100) : 0"
+                size="small"
+                :status="rightPanel.task.failed ? 'exception' : undefined"
+              />
+              <ul v-if="rightPanel.task.items && rightPanel.task.items.length" class="patient-list" style="margin-top: 0.75rem">
+                <li v-for="item in rightPanel.task.items" :key="item.id">
+                  <div class="patient-line">
+                    <span class="patient-name">{{ item.name }}</span>
+                    <a-tag :color="itemStatusOf(item).color">{{ itemStatusOf(item).label }}</a-tag>
+                  </div>
+                  <span v-if="item.error" class="patient-path">{{ item.error }}</span>
+                </li>
+              </ul>
+              <a-empty v-else description="无患者明细" />
             </div>
-            <a-progress
-              :percent="rightPanel.task.total ? Math.round((rightPanel.task.completed + rightPanel.task.failed) / rightPanel.task.total * 100) : 0"
-              size="small"
-              :status="rightPanel.task.failed ? 'exception' : undefined"
-            />
-            <ul v-if="rightPanel.task.items && rightPanel.task.items.length" class="patient-list" style="margin-top: 0.75rem">
-              <li v-for="item in rightPanel.task.items" :key="item.id">
-                <div class="patient-line">
-                  <span class="patient-name">{{ item.name }}</span>
-                  <a-tag :color="itemStatusOf(item).color">{{ itemStatusOf(item).label }}</a-tag>
-                </div>
-                <span v-if="item.error" class="patient-path">{{ item.error }}</span>
-              </li>
-            </ul>
-            <a-empty v-else description="无患者明细" />
           </template>
 
           <template v-else>
-            <a-tabs v-model:activeKey="viewer.tab" @change="onViewerTab">
-              <a-tab-pane key="ct" tab="CT / 剂量 / 轮廓" />
-              <a-tab-pane key="dvh" tab="DVH" />
-              <a-tab-pane key="bev" tab="BEV" />
-            </a-tabs>
-            <a-spin :spinning="viewer.loading">
-              <div class="viewer-body">
-                <a-alert v-if="viewer.error" type="error" show-icon :message="viewer.error" />
-                <template v-else-if="viewer.tab === 'ct'">
-                  <div class="drr-toolbar">
-                    <span>层面</span>
-                    <a-slider
-                      v-model:value="viewer.sliceIndex"
-                      :min="0"
-                      :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
-                      style="width: 260px"
-                      @change="loadViewerTab"
-                    />
-                    <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
-                  </div>
-                  <img v-if="viewer.sliceUrl" :src="viewer.sliceUrl" class="drr-img" />
-                  <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
-                </template>
-                <template v-else-if="viewer.tab === 'dvh'">
-                  <div v-html="dvhSvg" v-if="dvhSvg" />
-                  <a-empty v-else-if="!viewer.loading" description="暂无 DVH 数据" />
-                </template>
-                <template v-else>
-                  <div class="drr-toolbar">
-                    <span>射束号</span>
-                    <a-input-number v-model:value="viewer.beam" :min="1" style="width: 110px" />
-                    <a-button size="small" @click="loadViewerTab">重新生成</a-button>
-                  </div>
-                  <img v-if="viewer.bevUrl" :src="viewer.bevUrl" class="drr-img" />
-                  <div v-html="bevSvg" v-else-if="bevSvg" />
-                  <a-empty v-else-if="!viewer.loading" description="暂无 BEV 数据" />
-                </template>
-              </div>
-            </a-spin>
+            <div class="viewer">
+              <a-tabs v-model:activeKey="viewer.tab" @change="onViewerTab" size="small">
+                <a-tab-pane key="ct" tab="CT / 剂量 / 轮廓" />
+                <a-tab-pane key="dvh" tab="DVH" />
+                <a-tab-pane key="bev" tab="BEV" />
+              </a-tabs>
+
+              <a-spin :spinning="viewer.loading">
+                <div class="viewer-body">
+                  <a-alert v-if="viewer.error" type="error" show-icon :message="viewer.error" class="viewer-error" />
+
+                  <template v-else-if="viewer.tab === 'ct'">
+                    <div class="drr-toolbar">
+                      <span>层面</span>
+                      <a-slider
+                        v-model:value="viewer.sliceIndex"
+                        :min="0"
+                        :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
+                        style="width: 240px"
+                        @change="loadViewerTab"
+                      />
+                      <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
+                    </div>
+                    <div class="split-layout">
+                      <div class="split-main">
+                        <img v-if="viewer.sliceUrl" :src="viewer.sliceUrl" class="panel-img" />
+                        <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
+                      </div>
+                      <div class="split-side">
+                        <div class="split-cell">
+                          <img v-if="viewer.coronalUrl" :src="viewer.coronalUrl" class="panel-img" />
+                          <span class="mpr-tag">冠状位</span>
+                        </div>
+                        <div class="split-cell">
+                          <img v-if="viewer.sagittalUrl" :src="viewer.sagittalUrl" class="panel-img" />
+                          <span class="mpr-tag">矢状位</span>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+
+                  <template v-else-if="viewer.tab === 'bev'">
+                    <div class="split-layout">
+                      <div class="split-main">
+                        <img v-if="viewer.bevUrl" :src="viewer.bevUrl" class="panel-img" />
+                        <a-empty v-else-if="!viewer.loading" description="暂无 BEV 图像" />
+                      </div>
+                      <div class="split-side">
+                        <div class="side-title">射束列表</div>
+                        <ul v-if="viewer.beams.length" class="beam-list">
+                          <li
+                            v-for="b in viewer.beams"
+                            :key="b.beam_number"
+                            :class="{ 'beam-active': viewer.beam === b.beam_number }"
+                            @click="selectBeam(b)"
+                          >
+                            <span class="beam-name">#{{ b.beam_number }} {{ b.beam_name || b.beam_type || '射束' }}</span>
+                            <span class="beam-sub">{{ b.nominal_energy }} MV · 机架 {{ b.gantry_deg.toFixed(1) }}°</span>
+                          </li>
+                        </ul>
+                        <a-empty v-else-if="!viewer.loading" description="未读取到射束" />
+                        <div v-if="viewer.beamInfo" class="beam-detail">
+                          <div class="beam-detail-row"><span>射束号</span><span>#{{ viewer.beamInfo.beam_number }}</span></div>
+                          <div class="beam-detail-row"><span>能量</span><span>{{ viewer.beamInfo.nominal_energy ? viewer.beamInfo.nominal_energy + ' MV' : '-' }}</span></div>
+                          <div class="beam-detail-row"><span>机架角</span><span>{{ viewer.beamInfo.gantry_deg.toFixed(2) }}°</span></div>
+                          <div class="beam-detail-row"><span>准直器角</span><span>{{ viewer.beamInfo.collimator_deg.toFixed(2) }}°</span></div>
+                          <div class="beam-detail-row"><span>床角</span><span>{{ viewer.beamInfo.couch_deg.toFixed(2) }}°</span></div>
+                          <div class="beam-detail-row"><span>末点权重</span><span>{{ viewer.beamInfo.final_meterset_weight.toFixed(2) }}</span></div>
+                          <div class="beam-detail-row"><span>控制点</span><span>{{ viewer.beamInfo.number_of_control_points }}</span></div>
+                          <div class="beam-detail-row"><span>MLC 叶对数</span><span>{{ viewer.beamInfo.number_of_leaf_jaw_pairs }}</span></div>
+                          <div class="beam-detail-row"><span>X1 / X2</span><span>{{ viewer.beamInfo.jaw_x1.toFixed(1) }} / {{ viewer.beamInfo.jaw_x2.toFixed(1) }}</span></div>
+                          <div class="beam-detail-row"><span>Y1 / Y2</span><span>{{ viewer.beamInfo.jaw_y1.toFixed(1) }} / {{ viewer.beamInfo.jaw_y2.toFixed(1) }}</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+
+                  <template v-else>
+                    <div class="split-layout">
+                      <div class="split-main">
+                        <div v-html="dvhSvg" v-if="dvhSvg" class="dvh-svg" />
+                        <a-empty v-else-if="!viewer.loading" description="暂无 DVH 数据" />
+                      </div>
+                      <div class="split-side">
+                        <div v-if="viewer.planInfo" class="dvh-info">
+                          <div class="dvh-info-row"><span>分次</span><span>{{ viewer.planInfo.fractions }}</span></div>
+                          <div class="dvh-info-row"><span>射束数</span><span>{{ viewer.planInfo.beamCount }}</span></div>
+                          <template v-for="ref in (viewer.planInfo.doseReferences || [])" :key="ref.description + ref.type">
+                            <div class="dvh-info-row"><span>{{ ref.type || '处方' }}</span><span>{{ ref.prescriptionDose }} Gy</span></div>
+                          </template>
+                        </div>
+                        <a-table
+                          :columns="dvhColumns"
+                          :data-source="dvhRows"
+                          :pagination="false"
+                          size="small"
+                          row-key="roi"
+                        />
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </a-spin>
+            </div>
           </template>
         </a-card>
       </div>
@@ -808,8 +940,9 @@ body {
 .left-panel .ant-tabs-content-holder { flex: 1; min-height: 0; overflow: auto; }
 .right { flex: 1; min-width: 0; display: flex; }
 .right-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.right-panel .ant-card-body { flex: 1; min-height: 0; overflow: auto; }
-.right-empty { padding: 4rem 0; }
+.right-panel .ant-card-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.right-empty { margin: auto; }
+.right-detail { flex: 1; min-height: 0; overflow: auto; padding: 0.75rem; }
 .clickable-row { cursor: pointer; }
 .selected-row > td { background: #1f6feb33 !important; }
 .queue-summary { color: #8b949e; font-size: 0.82rem; margin-bottom: 0.4rem; }
@@ -854,8 +987,60 @@ body {
 .files-title { font-weight: 600; margin: 1rem 0 0.5rem; }
 .files { margin: 0; padding-left: 1.25rem; font-size: 0.8rem; }
 .files li { word-break: break-all; }
-.viewer-body { margin-top: 1rem; }
-.drr-toolbar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
-.slice-count { color: #8b949e; font-size: 0.82rem; }
-.drr-img { width: 100%; border-radius: 6px; border: 1px solid #30363d; }
+.viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0.5rem; background: #0d1117; }
+.viewer .ant-spin-nested-loading { flex: 1; min-height: 0; display: flex; }
+.viewer .ant-spin-container { flex: 1; min-height: 0; display: flex; }
+.viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.viewer-error { margin-bottom: 0.5rem; }
+.drr-toolbar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; flex: none; }
+.slice-count { color: #e6edf3; font-size: 0.82rem; }
+.split-layout { flex: 1; min-height: 0; display: flex; gap: 0.5rem; }
+.split-main { flex: 1 1 auto; min-width: 0; display: flex; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; }
+.split-side { flex: 0 0 260px; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem; overflow: auto; }
+.split-cell { flex: 1; min-height: 0; position: relative; display: flex; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; }
+.panel-img { width: 100%; height: 100%; object-fit: contain; background: #0d1117; border-radius: 6px; }
+.mpr-tag {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  color: #e6edf3;
+  font-size: 0.75rem;
+  background: rgba(13, 17, 23, 0.7);
+  padding: 0 0.3rem;
+  border-radius: 4px;
+}
+.side-title { font-weight: 600; font-size: 0.85rem; flex: none; }
+.beam-list { margin: 0; padding: 0; list-style: none; flex: none; max-height: 40%; overflow: auto; }
+.beam-list li {
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin-bottom: 0.25rem;
+  background: #0d1117;
+  border: 1px solid #21262d;
+}
+.beam-list li:hover { background: #1f2937; }
+.beam-list li.beam-active { border-color: #1f6feb; background: #1f6feb22; }
+.beam-name { font-weight: 600; font-size: 0.82rem; }
+.beam-sub { color: #8b949e; font-size: 0.75rem; }
+.beam-detail {
+  margin-top: 0.25rem;
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 6px;
+  padding: 0.5rem;
+  flex: none;
+}
+.beam-detail-row { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.2rem 0; font-size: 0.8rem; border-bottom: 1px solid #1c2128; }
+.beam-detail-row:last-child { border-bottom: none; }
+.beam-detail-row span:first-child { color: #8b949e; }
+.dvh-svg { width: 100%; height: 100%; display: flex; }
+.dvh-svg svg { width: 100%; height: 100%; }
+.dvh-info { background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 0.5rem; flex: none; }
+.dvh-info-row { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0; font-size: 0.82rem; border-bottom: 1px solid #1c2128; }
+.dvh-info-row:last-child { border-bottom: none; }
+.dvh-info-row span:first-child { color: #8b949e; }
 </style>

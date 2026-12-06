@@ -1772,7 +1772,9 @@ fn run_pinnacle_rtplan(input: PathBuf, output: PathBuf, plan: usize, image_set: 
                     } else {
                         1.0
                     },
-                    dose_value: Some(dose_cgy / 100.0),
+                    // The RTPLAN writer converts this cGy value to Gy
+                    // (TargetPrescriptionDose = dose_value / 100).
+                    dose_value: Some(dose_cgy),
                     dose_volume: Some(100.0),
                     dose_absolute_volume: Some(0.0),
                     prescription_type: Some("DoseAtVolume".to_string()),
@@ -2550,6 +2552,66 @@ pub fn render_slice(
     std::fs::read(&tmp).map_err(|error| error.to_string())
 }
 
+/// Renders an axial, coronal or sagittal slice of the CT volume. `index`
+/// selects the slice position (axial: slice, coronal: row, sagittal:
+/// column); `None` selects the centre of the volume along that axis.
+#[allow(clippy::too_many_arguments)]
+pub fn render_orthogonal(
+    ct_dir: &Path,
+    axis: &str,
+    index: Option<usize>,
+    dose: Option<&Path>,
+    structure: Option<&Path>,
+    window: f64,
+    level: f64,
+) -> Result<Vec<u8>, String> {
+    let axis = slice_view::MprAxis::parse(axis).ok_or_else(|| format!("unknown axis {axis}"))?;
+    clear_log();
+
+    let volume = drr::read_ct_series(ct_dir).map_err(|error| {
+        take_log_or(&format!(
+            "failed to read CT series {}: {error}",
+            ct_dir.display()
+        ))
+    })?;
+
+    let index = index.unwrap_or(match axis {
+        slice_view::MprAxis::Axial => (volume.slices / 2) as usize,
+        slice_view::MprAxis::Coronal => (volume.rows / 2) as usize,
+        slice_view::MprAxis::Sagittal => (volume.columns / 2) as usize,
+    });
+
+    let dose_grid = match dose {
+        Some(path) => Some(
+            dicom_dvh::read_rtdose(path)
+                .map_err(|error| format!("failed to read RTDOSE {}: {error}", path.display()))?,
+        ),
+        None => None,
+    };
+    let rois = match structure {
+        Some(path) => Some(
+            dicom_dvh::read_rtstruct(path)
+                .map_err(|error| format!("failed to read RTSTRUCT {}: {error}", path.display()))?,
+        ),
+        None => None,
+    };
+
+    let rendered = slice_view::render_mpr_slice(
+        &volume,
+        axis,
+        index,
+        window,
+        level,
+        dose_grid.as_ref(),
+        rois.as_deref(),
+        &[],
+    );
+
+    let tmp = web_ui::temp_png_path();
+    slice_view::write_png(&tmp, rendered.width, rendered.height, &rendered.rgba)?;
+    std::fs::read(&tmp).map_err(|error| error.to_string())
+}
+
 /// Renders a BEV image (DRR background + aperture overlay) for one beam.
 pub fn render_bev(rtplan: &Path, beam: u64, ct_dir: Option<&Path>) -> Result<Vec<u8>, String> {
     clear_log();
@@ -2594,4 +2656,78 @@ pub fn native_pick(kind: &str, start: &str) -> Option<String> {
         .get("path")
         .and_then(|p| p.as_str())
         .map(str::to_string)
+}
+
+/// Lists the beams of an RT Plan as JSON (for the BEV beam list/detail pane).
+pub fn list_beams_json(rtplan: &Path) -> Result<String, String> {
+    let beams = bev::list_beams(rtplan)?;
+    serde_json::to_string(&beams).map_err(|error| error.to_string())
+}
+
+/// Reads the plan's fractionation and dose-reference information from an RT
+/// Plan (for the DVH side panel).
+pub fn plan_info(rtplan: &Path) -> serde_json::Value {
+    use dicom_core::Tag;
+    const FRACTION_GROUP_SEQUENCE: Tag = Tag(0x300A, 0x0070);
+    const NUMBER_OF_FRACTIONS_PLANNED: Tag = Tag(0x300A, 0x0078);
+    const DOSE_REFERENCE_SEQUENCE: Tag = Tag(0x300A, 0x0010);
+    const DOSE_REFERENCE_TYPE: Tag = Tag(0x300A, 0x0020);
+    const DOSE_REFERENCE_DESCRIPTION: Tag = Tag(0x300A, 0x0016);
+    const TARGET_PRESCRIPTION_DOSE: Tag = Tag(0x300A, 0x0026);
+    const BEAM_SEQUENCE: Tag = Tag(0x300A, 0x00B0);
+
+    let Ok(object) = dicom_object::open_file(rtplan) else {
+        return serde_json::json!({});
+    };
+
+    let fractions = object
+        .element(FRACTION_GROUP_SEQUENCE)
+        .ok()
+        .and_then(|element| element.items())
+        .and_then(|items| items.first())
+        .and_then(|item| item.element(NUMBER_OF_FRACTIONS_PLANNED).ok())
+        .and_then(|element| element.to_float64().ok())
+        .unwrap_or(0.0);
+
+    let mut dose_references = Vec::new();
+    if let Some(items) = object
+        .element(DOSE_REFERENCE_SEQUENCE)
+        .ok()
+        .and_then(|element| element.items())
+    {
+        for item in items {
+            dose_references.push(serde_json::json!({
+                "type": item
+                    .element(DOSE_REFERENCE_TYPE)
+                    .ok()
+                    .and_then(|element| element.to_str().ok())
+                    .map(|text| text.trim().to_string())
+                    .unwrap_or_default(),
+                "description": item
+                    .element(DOSE_REFERENCE_DESCRIPTION)
+                    .ok()
+                    .and_then(|element| element.to_str().ok())
+                    .map(|text| text.trim().to_string())
+                    .unwrap_or_default(),
+                "prescriptionDose": item
+                    .element(TARGET_PRESCRIPTION_DOSE)
+                    .ok()
+                    .and_then(|element| element.to_float64().ok())
+                    .unwrap_or(0.0),
+            }));
+        }
+    }
+
+    let beam_count = object
+        .element(BEAM_SEQUENCE)
+        .ok()
+        .and_then(|element| element.items())
+        .map(|items| items.len())
+        .unwrap_or(0);
+
+    serde_json::json!({
+        "fractions": fractions,
+        "beamCount": beam_count,
+        "doseReferences": dose_references,
+    })
 }

@@ -137,6 +137,56 @@ pub fn render_slice(
     }
 }
 
+/// Renders an axial, coronal or sagittal slice of the CT volume. `index`
+/// selects the slice; pass -1 to use the centre of the volume.
+#[napi]
+pub fn render_orthogonal(
+    ct_dir: String,
+    axis: String,
+    index: i64,
+    dose: Option<String>,
+    structure: Option<String>,
+    window: f64,
+    level: f64,
+) -> String {
+    let index = if index >= 0 {
+        Some(index as usize)
+    } else {
+        None
+    };
+    match cli::render_orthogonal(
+        Path::new(&ct_dir),
+        &axis,
+        index,
+        dose.as_deref().map(Path::new),
+        structure.as_deref().map(Path::new),
+        window,
+        level,
+    ) {
+        Ok(bytes) => json!({
+            "ok": true,
+            "png": base64::engine::general_purpose::STANDARD.encode(bytes),
+        })
+        .to_string(),
+        Err(message) => err(message),
+    }
+}
+
+/// Lists the beams of an RT Plan (JSON array of beam metadata).
+#[napi]
+pub fn list_beams(rtplan: String) -> String {
+    match cli::list_beams_json(Path::new(&rtplan)) {
+        Ok(json) => json,
+        Err(message) => err(message),
+    }
+}
+
+/// Reads fractionation and dose-reference info from an RT Plan (JSON object).
+#[napi]
+pub fn plan_info(rtplan: String) -> String {
+    cli::plan_info(Path::new(&rtplan)).to_string()
+}
+
 /// Renders a BEV image (DRR background + aperture overlay) for one beam.
 #[napi]
 pub fn render_bev(rtplan: String, beam: u32, ct_dir: Option<String>) -> String {
