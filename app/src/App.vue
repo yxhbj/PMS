@@ -519,10 +519,29 @@ async function loadCtSlice (axis) {
   }
 }
 
-const ctRenderTimers = {}
+const ctRenderBusy = { axial: false, coronal: false, sagittal: false }
+const ctRenderDirty = { axial: false, coronal: false, sagittal: false }
+
 function scheduleCtSlice (axis) {
-  if (ctRenderTimers[axis]) clearTimeout(ctRenderTimers[axis])
-  ctRenderTimers[axis] = setTimeout(() => loadCtSlice(axis), 100)
+  if (ctRenderBusy[axis]) {
+    ctRenderDirty[axis] = true
+    return
+  }
+  ctRenderBusy[axis] = true
+  runCtSliceLoop(axis)
+}
+
+async function runCtSliceLoop (axis) {
+  try {
+    while (true) {
+      ctRenderDirty[axis] = false
+      await loadCtSlice(axis)
+      if (!ctRenderDirty[axis]) break
+    }
+  } finally {
+    ctRenderBusy[axis] = false
+    ctRenderDirty[axis] = false
+  }
 }
 
 async function selectBeam (beam) {
