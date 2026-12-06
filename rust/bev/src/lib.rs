@@ -131,16 +131,10 @@ fn compute_bev_impl(
     // Resolve the control point that supplies the aperture: an explicit index
     // when paging subfields, otherwise the last control point that carries
     // MLCX positions (the synthesized terminal point of a static beam has
-    // none, and jaw-only points must be skipped).
-    let mlc_control_points: Vec<&InMemDicomObject> = control_points
-        .iter()
-        .filter(|control_point| {
-            seq_items(control_point, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE)
-                .ok()
-                .and_then(|devices| find_device(devices, "MLCX"))
-                .is_some()
-        })
-        .collect();
+    // none, and jaw-only points must be skipped). Consecutive start/end
+    // control points of a step-and-shoot segment share identical MLC
+    // positions, so they are collapsed into one aperture each.
+    let mlc_control_points = distinct_mlc_control_points(control_points);
 
     let aperture_cp = match cp_index {
         Some(index) => *mlc_control_points.get(index).ok_or_else(|| {
@@ -327,6 +321,38 @@ fn find_device<'a>(
     })
 }
 
+/// Reads the MLCX leaf positions of a control point, when present.
+fn mlc_positions_of(control_point: &InMemDicomObject) -> Option<Vec<f64>> {
+    seq_items(control_point, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE)
+        .ok()
+        .and_then(|devices| find_device(devices, "MLCX"))
+        .and_then(|mlc| elem_floats(mlc, LEAF_JAW_POSITIONS).ok())
+}
+
+/// Returns the control points that define a distinct delivered aperture.
+///
+/// Step-and-shoot segments are stored as a start/end pair of control points
+/// that carry identical MLC positions; consecutive duplicates are collapsed
+/// so each segment counts once. Static beams contribute a single aperture
+/// (their synthesized terminal point has no MLC and is already excluded).
+fn distinct_mlc_control_points<'a>(
+    control_points: &'a [InMemDicomObject],
+) -> Vec<&'a InMemDicomObject> {
+    let mut out: Vec<&'a InMemDicomObject> = Vec::new();
+    for control_point in control_points {
+        let Some(positions) = mlc_positions_of(control_point) else {
+            continue;
+        };
+        if let Some(prev) = out.last().copied() {
+            if mlc_positions_of(prev).as_deref() == Some(positions.as_slice()) {
+                continue;
+            }
+        }
+        out.push(control_point);
+    }
+    out
+}
+
 /// Read an asymmetric jaw pair (e.g. ASYMX, ASYMY) as `(neg, pos)` from a
 /// device position sequence, returning `None` when the device is absent.
 fn jaw_pair_from(devices: &[InMemDicomObject], device_type: &str) -> Option<(f64, f64)> {
@@ -419,15 +445,7 @@ pub fn list_beams(rtplan_path: &Path) -> Result<Vec<BeamInfo>, String> {
             couch_deg: elem_float(first_cp, PATIENT_SUPPORT_ANGLE).unwrap_or(0.0),
             final_meterset_weight,
             number_of_control_points: control_points.len(),
-            deliverable_control_points: control_points
-                .iter()
-                .filter(|cp| {
-                    seq_items(cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE)
-                        .ok()
-                        .and_then(|devices| find_device(devices, "MLCX"))
-                        .is_some()
-                })
-                .count(),
+            deliverable_control_points: distinct_mlc_control_points(control_points).len(),
             number_of_leaf_jaw_pairs,
             jaw_x1,
             jaw_x2,
@@ -441,12 +459,65 @@ pub fn list_beams(rtplan_path: &Path) -> Result<Vec<BeamInfo>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dicom_core::value::DataSetSequence;
+    use dicom_core::{DataElement, PrimitiveValue, VR};
 
     fn assert_approx(actual: f64, expected: f64) {
         assert!(
             (actual - expected).abs() < 1e-9,
             "expected {expected}, got {actual}"
         );
+    }
+
+    /// Builds a control point carrying an MLCX device with the given leaf
+    /// positions, mirroring the step-and-shoot items written by the converter.
+    fn cp_with_mlc(positions: &[f64]) -> InMemDicomObject {
+        let mut mlc = InMemDicomObject::new_empty();
+        mlc.put(DataElement::new(
+            RT_BEAM_LIMITING_DEVICE_TYPE,
+            VR::CS,
+            PrimitiveValue::from("MLCX"),
+        ));
+        mlc.put(DataElement::new(
+            LEAF_JAW_POSITIONS,
+            VR::DS,
+            PrimitiveValue::F64(positions.to_vec().into()),
+        ));
+        let mut cp = InMemDicomObject::new_empty();
+        cp.put(DataElement::new(
+            BEAM_LIMITING_DEVICE_POSITION_SEQUENCE,
+            VR::SQ,
+            DataSetSequence::from(vec![mlc]),
+        ));
+        cp
+    }
+
+    /// A control point with no device positions (the synthesized terminal
+    /// point of a static beam).
+    fn cp_without_mlc() -> InMemDicomObject {
+        InMemDicomObject::new_empty()
+    }
+
+    #[test]
+    fn collapses_paired_step_and_shoot_control_points() {
+        // Two segments, each stored as a start/end pair with identical MLC.
+        let cps = vec![
+            cp_with_mlc(&[1.0, 2.0, 3.0, 4.0]),
+            cp_with_mlc(&[1.0, 2.0, 3.0, 4.0]),
+            cp_with_mlc(&[5.0, 6.0, 7.0, 8.0]),
+            cp_with_mlc(&[5.0, 6.0, 7.0, 8.0]),
+        ];
+        assert_eq!(distinct_mlc_control_points(&cps).len(), 2);
+    }
+
+    #[test]
+    fn skips_control_points_without_mlc() {
+        let cps = vec![
+            cp_with_mlc(&[1.0, 2.0, 3.0, 4.0]),
+            cp_without_mlc(),
+            cp_with_mlc(&[5.0, 6.0, 7.0, 8.0]),
+        ];
+        assert_eq!(distinct_mlc_control_points(&cps).len(), 2);
     }
 
     #[test]
