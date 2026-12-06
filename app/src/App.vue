@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { message, notification, theme } from 'ant-design-vue'
-import { PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
+import { PlusOutlined, EyeOutlined, DeleteOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
 
 const themeConfig = { algorithm: theme.darkAlgorithm }
 
@@ -84,8 +84,7 @@ const sourceColumns = [
 
 const resultColumns = [
   { title: '结果', key: 'name', ellipsis: true },
-  { title: 'TPS', key: 'tps', width: 90 },
-  { title: '操作', key: 'action', width: 80 }
+  { title: 'TPS', key: 'tps', width: 90 }
 ]
 
 async function api (name, args = {}) {
@@ -502,7 +501,7 @@ onBeforeUnmount(() => {
                 size="small"
                 :locale="{ emptyText: '暂无数据源，可保存常用文件夹/归档后一键转换' }"
                 :custom-row="(record) => ({ onClick: () => selectSource(record) })"
-                :row-class-name="() => 'clickable-row'"
+                :row-class-name="(record) => record.id === selectedSourceId ? 'clickable-row selected-row' : 'clickable-row'"
               >
                 <template #bodyCell="{ column, record }">
                   <template v-if="column.key === 'tps'">{{ tpsLabel(record.tps) }}</template>
@@ -533,7 +532,7 @@ onBeforeUnmount(() => {
                 size="small"
                 :locale="{ emptyText: '暂无任务，点击数据源的「转换」开始' }"
                 :custom-row="(record) => ({ onClick: () => selectTask(record) })"
-                :row-class-name="() => 'clickable-row'"
+                :row-class-name="(record) => record.id === selectedTaskId ? 'clickable-row selected-row' : 'clickable-row'"
               >
                 <template #bodyCell="{ column, record }">
                   <template v-if="column.key === 'tps'">{{ tpsLabel(record.tps) }}</template>
@@ -577,17 +576,11 @@ onBeforeUnmount(() => {
                 size="small"
                 :locale="{ emptyText: '暂无转换结果，转换成功后在此浏览' }"
                 :custom-row="(record) => ({ onClick: () => openResultViewer(record) })"
-                :row-class-name="() => 'clickable-row'"
+                :row-class-name="(record) => record.result.path === selectedResultPath ? 'clickable-row selected-row' : 'clickable-row'"
               >
                 <template #bodyCell="{ column, record }">
                   <template v-if="column.key === 'name'">{{ record.result.name }}</template>
                   <template v-else-if="column.key === 'tps'">{{ tpsLabel(record.task.tps) }}</template>
-                  <template v-else-if="column.key === 'action'">
-                    <a-button size="small" type="link" @click.stop="openResultViewer(record)">
-                      <template #icon><PictureOutlined /></template>
-                      查看
-                    </a-button>
-                  </template>
                 </template>
               </a-table>
             </a-tab-pane>
@@ -759,6 +752,7 @@ body {
 .right-subtitle { margin: 1rem 0 0.5rem; font-weight: 600; color: #e6edf3; }
 .right-empty { padding: 4rem 0; }
 .clickable-row { cursor: pointer; }
+.selected-row > td { background: #1f6feb33 !important; }
 .queue-summary { color: #8b949e; font-size: 0.82rem; margin-bottom: 0.4rem; }
 .task-failed-count { color: #f85149; font-size: 0.78rem; }
 .patient-line { display: flex; align-items: center; gap: 0.5rem; }
