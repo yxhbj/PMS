@@ -252,10 +252,12 @@ pub fn parse_packet_bytes(data: &[u8]) -> Result<TaichiPacket, String> {
         ));
     }
     let values = raw
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .map(|(index, bytes)| {
-            let value = f32::from_le_bytes(bytes.try_into().unwrap());
+            let value = f32::from_le_bytes(*bytes);
             if !value.is_finite() || value < 0.0 {
                 Err(format!(
                     "Invalid TaiChi packet value {value} at voxel {index}"
@@ -401,8 +403,8 @@ pub fn parse_packet_grid_at(data: &[u8], offset: usize) -> Result<TaichiPacketGr
             return Err(format!("TaiChi packet axis {axis} count mismatch"));
         }
         let bytes = reader.buffer(count * 4)?;
-        for chunk in bytes.chunks_exact(4) {
-            let value = f32::from_le_bytes(chunk.try_into().unwrap());
+        for chunk in bytes.as_chunks::<4>().0 {
+            let value = f32::from_le_bytes(*chunk);
             if !value.is_finite() || values.last().is_some_and(|last| *last >= value) {
                 return Err(format!(
                     "Non-finite or non-increasing TaiChi packet axis {axis}"

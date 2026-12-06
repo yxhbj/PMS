@@ -104,7 +104,9 @@ impl<'a> Reader<'a> {
         let offset = self.offset;
         let units = self
             .buffer(count * 2)?
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
             .collect::<Vec<_>>();
         String::from_utf16(&units)

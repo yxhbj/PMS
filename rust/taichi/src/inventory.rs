@@ -436,7 +436,7 @@ pub fn read_patient_header(case_dir: &Path, warnings: &mut Vec<String>) -> Taich
     } else {
         &bytes[..]
     };
-    for pair in body.chunks_exact(2) {
+    for pair in body.as_chunks::<2>().0 {
         units.push(u16::from_le_bytes([pair[0], pair[1]]));
     }
     let text = String::from_utf16_lossy(&units);

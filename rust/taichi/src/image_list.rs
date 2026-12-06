@@ -340,7 +340,9 @@ fn read_values(reader: &mut Reader<'_>) -> Result<TaichiImageValues, String> {
     }
     let bin_counts = reader
         .buffer(count * 4)?
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect::<Vec<_>>();
     let range_values = [

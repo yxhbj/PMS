@@ -153,7 +153,7 @@ fn is_data_block_terminator(bytes: &[u8]) -> bool {
         return false;
     }
     let mut units = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         units.push(u16::from_le_bytes([pair[0], pair[1]]));
     }
     String::from_utf16_lossy(&units).trim_end_matches(['\r', '\n']) == "<\\DataBlock>"

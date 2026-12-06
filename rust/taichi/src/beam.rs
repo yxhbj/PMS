@@ -508,7 +508,7 @@ fn parse_beam(reader: &mut Reader<'_>) -> Result<TaichiArcBeam, String> {
         reader.zero()?;
         expect(reader, count as u32)?;
         let start = reader.offset;
-        for bytes in reader.buffer(count * 4)?.chunks_exact(4) {
+        for bytes in reader.buffer(count * 4)?.as_chunks::<4>().0 {
             let value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
             if !value.is_finite() {
                 return Err(format!("Non-finite arc grid coordinate at {start}"));

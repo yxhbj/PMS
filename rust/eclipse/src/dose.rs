@@ -312,12 +312,10 @@ fn integrate_residuals(mut values: Vec<i32>, size_x: usize) -> Result<Vec<u32>, 
         previous = previous.wrapping_add(*value);
         *value = previous;
     }
-    let mut row_index = 2usize;
-    for index in initial_count..values.len() {
+    for (row_index, index) in (2usize..).zip(initial_count..values.len()) {
         let row_delta = values[row_index].wrapping_sub(values[row_index - 1]);
         previous = previous.wrapping_add(values[index]).wrapping_add(row_delta);
         values[index] = previous;
-        row_index += 1;
     }
     Ok(values.into_iter().map(|value| value as u32).collect())
 }

@@ -229,7 +229,9 @@ fn prefix(r: &mut Reader<'_>) -> Result<TaichiModelPrefix, String> {
         let count = r.count(1024, "model integer array")?;
         *array = r
             .buffer(count * 4)?
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect();
     }
@@ -279,7 +281,7 @@ fn tail(r: &mut Reader<'_>) -> Result<TaichiModelTail, String> {
     let a = r.uid()?;
     let b = r.uid()?;
     let mut matrix = [0.0f32; 16];
-    for (value, bytes) in matrix.iter_mut().zip(r.buffer(64)?.chunks_exact(4)) {
+    for (value, bytes) in matrix.iter_mut().zip(r.buffer(64)?.as_chunks::<4>().0) {
         *value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         if !value.is_finite() {
             return Err("Nonfinite model tail matrix".into());

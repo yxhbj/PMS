@@ -176,7 +176,7 @@ pub(crate) fn parse_roi_record_at(data: &[u8], offset: usize) -> Result<TaichiRo
         let matrix_offset = reader.offset + 2;
         for (index, (target, bytes)) in matrix
             .iter_mut()
-            .zip(reader.buffer(128)?.chunks_exact(8))
+            .zip(reader.buffer(128)?.as_chunks::<8>().0)
             .enumerate()
         {
             *target = finite_f64(bytes, matrix_offset + index * 8)?;

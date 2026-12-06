@@ -171,7 +171,7 @@ pub fn parse_image_geometry_record_at(
     let matrix_offset = reader.offset;
     for (index, (value, bytes)) in matrix
         .iter_mut()
-        .zip(reader.take(128)?.chunks_exact(8))
+        .zip(reader.take(128)?.as_chunks::<8>().0)
         .enumerate()
     {
         *value = finite_f64(bytes, matrix_offset + index * 8)?;
@@ -248,7 +248,7 @@ pub fn parse_image_frame_at(data: &[u8], offset: usize) -> Result<TaichiImageFra
     let mut matrix = [0.0; 16];
     for (index, (value, bytes)) in matrix
         .iter_mut()
-        .zip(reader.buffer(64)?.chunks_exact(4))
+        .zip(reader.buffer(64)?.as_chunks::<4>().0)
         .enumerate()
     {
         *value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
