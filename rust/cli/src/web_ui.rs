@@ -389,13 +389,51 @@ pub fn viewer_inputs(value: &Value) -> Value {
                 .count()
         })
         .unwrap_or(0);
+    let (ct_rows, ct_columns) = ct_dir
+        .as_ref()
+        .and_then(|dir| read_ct_dimensions(dir))
+        .unwrap_or((0, 0));
     json!({
         "rtplan": find_file(output, |n| n.starts_with("RP.") || n.contains("RTPLAN")),
         "rtdose": find_file(output, |n| n.starts_with("RD.") || n.contains("RTDOSE")),
         "rtstruct": find_file(output, |n| n.starts_with("RS.") || n.contains("RTSTRUCT")),
         "ctDir": ct_dir,
         "ctCount": ct_count,
+        "ctRows": ct_rows,
+        "ctColumns": ct_columns,
     })
+}
+
+/// Reads Rows/Columns from the first readable DICOM file in a CT directory.
+fn read_ct_dimensions(ct_dir: &Path) -> Option<(i64, i64)> {
+    let entries = std::fs::read_dir(ct_dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file()
+            || !path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dcm"))
+        {
+            continue;
+        }
+        if let Ok(object) = dicom_object::open_file(&path) {
+            let rows = object
+                .element(dicom_dictionary_std::tags::ROWS)
+                .ok()
+                .and_then(|element| element.to_int::<i64>().ok())
+                .unwrap_or(0);
+            let columns = object
+                .element(dicom_dictionary_std::tags::COLUMNS)
+                .ok()
+                .and_then(|element| element.to_int::<i64>().ok())
+                .unwrap_or(0);
+            if rows > 0 && columns > 0 {
+                return Some((rows, columns));
+            }
+        }
+    }
+    None
 }
 
 fn viewer_slice(value: &Value) -> Value {

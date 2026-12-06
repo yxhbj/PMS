@@ -82,6 +82,8 @@ const viewer = reactive({
   coronalUrl: null,
   sagittalUrl: null,
   sliceIndex: 0,
+  coronalIndex: 0,
+  sagittalIndex: 0,
   loading: false,
   error: '',
   beam: 1,
@@ -366,6 +368,8 @@ async function openResultViewer (row) {
   viewer.inputs = {
     ctDir: result.ctDir,
     ctCount: result.ctCount,
+    ctRows: result.ctRows,
+    ctColumns: result.ctColumns,
     rtdose: result.rtdose,
     rtstruct: result.rtstruct,
     rtplan: result.rtplan
@@ -377,6 +381,8 @@ async function openResultViewer (row) {
   viewer.coronalUrl = null
   viewer.sagittalUrl = null
   viewer.sliceIndex = 0
+  viewer.coronalIndex = Math.max(0, Math.floor(((result.ctRows || 1) - 1) / 2))
+  viewer.sagittalIndex = Math.max(0, Math.floor(((result.ctColumns || 1) - 1) / 2))
   viewer.beam = 1
   viewer.beams = []
   viewer.beamInfo = null
@@ -422,38 +428,7 @@ async function loadViewerTab () {
   try {
     if (viewer.tab === 'ct') {
       if (!viewer.inputs.ctDir) { viewer.error = '输出中未找到 CT 目录'; return }
-      const [axial, coronal, sagittal] = await Promise.all([
-        api('viewer-slice', {
-          ctDir: viewer.inputs.ctDir,
-          index: viewer.sliceIndex,
-          rtdose: viewer.inputs.rtdose,
-          rtstruct: viewer.inputs.rtstruct,
-          window: viewer.window,
-          level: viewer.level
-        }),
-        api('viewer-ortho', {
-          ctDir: viewer.inputs.ctDir,
-          axis: 'coronal',
-          index: -1,
-          rtdose: viewer.inputs.rtdose,
-          rtstruct: viewer.inputs.rtstruct,
-          window: viewer.window,
-          level: viewer.level
-        }),
-        api('viewer-ortho', {
-          ctDir: viewer.inputs.ctDir,
-          axis: 'sagittal',
-          index: -1,
-          rtdose: viewer.inputs.rtdose,
-          rtstruct: viewer.inputs.rtstruct,
-          window: viewer.window,
-          level: viewer.level
-        })
-      ])
-      if (!axial.ok) viewer.error = axial.error
-      else viewer.sliceUrl = 'data:image/png;base64,' + axial.png
-      if (coronal.ok) viewer.coronalUrl = 'data:image/png;base64,' + coronal.png
-      if (sagittal.ok) viewer.sagittalUrl = 'data:image/png;base64,' + sagittal.png
+      await loadCtImages()
     } else if (viewer.tab === 'dvh') {
       if (!viewer.inputs.rtdose || !viewer.inputs.rtstruct) { viewer.error = '输出中未找到 RTDOSE / RTSTRUCT 文件'; return }
       const [dvh, plan] = await Promise.all([
@@ -496,6 +471,52 @@ async function loadViewerTab () {
 function onViewerTab (key) {
   viewer.tab = key
   loadViewerTab()
+}
+
+async function loadCtImages () {
+  const params = {
+    ctDir: viewer.inputs.ctDir,
+    rtdose: viewer.inputs.rtdose,
+    rtstruct: viewer.inputs.rtstruct,
+    window: viewer.window,
+    level: viewer.level
+  }
+  const [axial, coronal, sagittal] = await Promise.all([
+    api('viewer-slice', { ...params, index: viewer.sliceIndex }),
+    api('viewer-ortho', { ...params, axis: 'coronal', index: viewer.coronalIndex }),
+    api('viewer-ortho', { ...params, axis: 'sagittal', index: viewer.sagittalIndex })
+  ])
+  if (!axial.ok) viewer.error = axial.error
+  else viewer.sliceUrl = 'data:image/png;base64,' + axial.png
+  if (coronal.ok) viewer.coronalUrl = 'data:image/png;base64,' + coronal.png
+  if (sagittal.ok) viewer.sagittalUrl = 'data:image/png;base64,' + sagittal.png
+}
+
+async function loadCtSlice (axis) {
+  if (!viewer.inputs || !viewer.inputs.ctDir) return
+  const params = {
+    ctDir: viewer.inputs.ctDir,
+    rtdose: viewer.inputs.rtdose,
+    rtstruct: viewer.inputs.rtstruct,
+    window: viewer.window,
+    level: viewer.level
+  }
+  let result
+  if (axis === 'axial') {
+    result = await api('viewer-slice', { ...params, index: viewer.sliceIndex })
+  } else {
+    result = await api('viewer-ortho', {
+      ...params,
+      axis,
+      index: axis === 'coronal' ? viewer.coronalIndex : viewer.sagittalIndex
+    })
+  }
+  if (result && result.ok) {
+    const url = 'data:image/png;base64,' + result.png
+    if (axis === 'axial') viewer.sliceUrl = url
+    else if (axis === 'coronal') viewer.coronalUrl = url
+    else viewer.sagittalUrl = url
+  }
 }
 
 async function selectBeam (beam) {
@@ -837,8 +858,8 @@ onBeforeUnmount(() => {
                             v-model:value="viewer.sliceIndex"
                             :min="0"
                             :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
-                            style="width: 45%"
-                            @change="loadViewerTab"
+                            style="flex: 1; min-width: 160px"
+                            @change="loadCtSlice('axial')"
                           />
                           <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
                           <span class="zoom-btns">
@@ -884,10 +905,30 @@ onBeforeUnmount(() => {
                         <div class="split-cell">
                           <img v-if="viewer.coronalUrl" :src="viewer.coronalUrl" class="panel-img" />
                           <span class="mpr-tag">冠状位</span>
+                          <div class="cell-toolbar">
+                            <a-slider
+                              v-model:value="viewer.coronalIndex"
+                              :min="0"
+                              :max="Math.max(0, (viewer.inputs && viewer.inputs.ctRows ? viewer.inputs.ctRows - 1 : 0))"
+                              style="flex: 1; min-width: 0"
+                              @change="loadCtSlice('coronal')"
+                            />
+                            <span class="slice-count">{{ viewer.coronalIndex + 1 }}/{{ viewer.inputs ? viewer.inputs.ctRows : 0 }}</span>
+                          </div>
                         </div>
                         <div class="split-cell">
                           <img v-if="viewer.sagittalUrl" :src="viewer.sagittalUrl" class="panel-img" />
                           <span class="mpr-tag">矢状位</span>
+                          <div class="cell-toolbar">
+                            <a-slider
+                              v-model:value="viewer.sagittalIndex"
+                              :min="0"
+                              :max="Math.max(0, (viewer.inputs && viewer.inputs.ctColumns ? viewer.inputs.ctColumns - 1 : 0))"
+                              style="flex: 1; min-width: 0"
+                              @change="loadCtSlice('sagittal')"
+                            />
+                            <span class="slice-count">{{ viewer.sagittalIndex + 1 }}/{{ viewer.inputs ? viewer.inputs.ctColumns : 0 }}</span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1134,7 +1175,19 @@ body {
 .split-layout { flex: 1; min-height: 0; display: flex; gap: 0.5rem; }
 .split-main { flex: 0 0 auto; height: 100%; aspect-ratio: 1 / 1; position: relative; display: flex; overflow: hidden; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; }
 .split-side { flex: 1 1 auto; min-width: 240px; display: flex; flex-direction: column; gap: 0.5rem; overflow: auto; }
-.split-cell { flex: 1; min-height: 0; position: relative; display: flex; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; }
+.split-cell { flex: 1; min-height: 0; position: relative; display: flex; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; overflow: hidden; }
+.cell-toolbar {
+  position: absolute;
+  bottom: 4px;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  background: rgba(13, 17, 23, 0.8);
+  border-radius: 5px;
+}
 .canvas-toolbar {
   position: absolute;
   bottom: 8px;

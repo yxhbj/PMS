@@ -2569,6 +2569,8 @@ pub fn list_result_sets(output: &Path) -> serde_json::Value {
                 "path": dir.display().to_string(),
                 "ctDir": inputs.get("ctDir").cloned().unwrap_or(serde_json::Value::Null),
                 "ctCount": inputs.get("ctCount").cloned().unwrap_or(serde_json::Value::Null),
+                "ctRows": inputs.get("ctRows").cloned().unwrap_or(serde_json::Value::Null),
+                "ctColumns": inputs.get("ctColumns").cloned().unwrap_or(serde_json::Value::Null),
                 "rtdose": inputs.get("rtdose").cloned().unwrap_or(serde_json::Value::Null),
                 "rtstruct": inputs.get("rtstruct").cloned().unwrap_or(serde_json::Value::Null),
                 "rtplan": inputs.get("rtplan").cloned().unwrap_or(serde_json::Value::Null),
