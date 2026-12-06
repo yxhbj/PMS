@@ -783,7 +783,7 @@ body {
   color: #e6edf3;
   font-family: "Segoe UI", system-ui, sans-serif;
 }
-.page { height: 100%; padding: 0 1rem 1rem; box-sizing: border-box; display: flex; flex-direction: column; }
+.page { height: 100%; padding: 0; box-sizing: border-box; display: flex; flex-direction: column; }
 .left-header { flex: none; padding: 0.1rem 0 0.7rem; border-bottom: 1px solid #21262d; margin-bottom: 0.7rem; }
 .left-header h1 { font-size: 1.15rem; margin: 0 0 0.2rem; }
 .left-header .sub { margin: 0; color: #8b949e; font-size: 0.8rem; line-height: 1.35; }
