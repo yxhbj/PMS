@@ -180,7 +180,14 @@ fn parse_control_point(block: &str) -> ControlPoint {
 }
 
 fn parse_mlc_points(block: &str) -> Vec<(f64, f64)> {
-    let Some(points) = find_blocks(block, "Points[] ={").into_iter().next() else {
+    // MLC positions live in `MLCLeafPositions ={ RawData ={ ... Points[] ... } }`.
+    // The control point also carries a block-contour `Points[]` under
+    // `ModifierList`, so grabbing the first `Points[]` would misparse that
+    // contour as MLC leaves. Scope the search to the MLCLeafPositions block.
+    let Some(mlc_block) = find_blocks(block, "MLCLeafPositions ={").into_iter().next() else {
+        return Vec::new();
+    };
+    let Some(points) = find_blocks(&mlc_block, "Points[] ={").into_iter().next() else {
         return Vec::new();
     };
     let mut pairs = Vec::new();
@@ -440,6 +447,66 @@ Trial ={
         assert_eq!(cp.mlc.len(), 2);
         assert!((cp.mlc[1].0 - (-1.27)).abs() < 1e-9);
         assert!((cp.mlc[1].1 - 3.33).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ignores_block_contour_points_when_parsing_mlc() {
+        let sample = r#"Trial ={
+            BeamList ={
+              Beam ={
+                Name = "Beam_1";
+                CPManager ={
+                  CPManagerObject ={
+                    ControlPointList ={
+                      #0 ={
+                        Gantry = 230;
+                        LeftJawPosition = 12;
+                        RightJawPosition = -3;
+                        TopJawPosition = 17;
+                        BottomJawPosition = 0;
+                        ModifierList ={
+                          BeamModifier ={
+                            ContourList ={
+                              CurvePainter ={
+                                Curve ={
+                                  RawData ={
+                                    NumberOfPoints = 11;
+                                    Points[] ={
+                                      2.375,6.20833,
+                                      -0.708333,6.04167,
+                                      -2.875,0.0416669
+                                    };
+                                  };
+                                };
+                              };
+                            };
+                          };
+                        };
+                        MLCLeafPositions ={
+                          RawData ={
+                            NumberOfPoints = 40;
+                            Points[] ={
+                              4.03,-3.43,
+                              11.98,-3.43,
+                              3.6,-3
+                            };
+                          };
+                        };
+                        Weight = 0.304248;
+                      };
+                    };
+                  };
+                };
+              };
+            };
+          };
+        "#;
+        let plan = parse_trial_file(sample);
+        let cp = &plan.beams[0].control_points[0];
+        assert_eq!(cp.mlc.len(), 3);
+        assert!((cp.mlc[0].0 - 4.03).abs() < 1e-9);
+        assert!((cp.mlc[0].1 - (-3.43)).abs() < 1e-9);
+        assert!((cp.mlc[2].0 - 3.6).abs() < 1e-9);
     }
 
     #[test]

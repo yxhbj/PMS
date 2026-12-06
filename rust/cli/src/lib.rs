@@ -2280,6 +2280,52 @@ pub fn list_output_files(output: &Path) -> Vec<String> {
 /// patient, or one patient of an institution conversion). Each entry carries
 /// the viewer inputs (CT dir, RTDOSE/RTSTRUCT/RTPLAN) so the UI can open the
 /// viewer directly on any folder conversion result.
+/// Reads the patient name and ID from the first readable DICOM file in `dir`,
+/// preferring RTSTRUCT (which carries the patient identity used by conversion).
+fn read_dicom_patient_identity(dir: &Path) -> (String, String) {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.is_file()
+                        && path
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("dcm"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    let preferred = files.iter().find(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.to_ascii_uppercase().contains("RTSTRUCT"))
+    });
+    let target = preferred.or_else(|| files.first());
+    let Some(target) = target else {
+        return (String::new(), String::new());
+    };
+    let Ok(object) = dicom_object::open_file(target) else {
+        return (String::new(), String::new());
+    };
+    let name = object
+        .element(dicom_dictionary_std::tags::PATIENT_NAME)
+        .ok()
+        .and_then(|element| element.to_str().ok())
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    let id = object
+        .element(dicom_dictionary_std::tags::PATIENT_ID)
+        .ok()
+        .and_then(|element| element.to_str().ok())
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    (name, id)
+}
+
 pub fn list_result_sets(output: &Path) -> serde_json::Value {
     fn dir_has_dicom_files(dir: &Path) -> bool {
         std::fs::read_dir(dir)
@@ -2303,12 +2349,22 @@ pub fn list_result_sets(output: &Path) -> serde_json::Value {
             let inputs = web_ui::viewer_inputs(&serde_json::json!({
                 "output": dir.display().to_string(),
             }));
+            let fallback_name = dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| dir.display().to_string());
+            let (patient_name, patient_id) = read_dicom_patient_identity(&dir);
+            let name = match (patient_name.is_empty(), patient_id.is_empty()) {
+                (true, true) => fallback_name,
+                (true, false) => patient_id.clone(),
+                (false, true) => patient_name.clone(),
+                (false, false) => format!("{patient_name} ({patient_id})"),
+            };
             results.push(serde_json::json!({
-                "name": dir
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| dir.display().to_string()),
+                "name": name,
+                "patientName": patient_name,
+                "patientId": patient_id,
                 "path": dir.display().to_string(),
                 "ctDir": inputs.get("ctDir").cloned().unwrap_or(serde_json::Value::Null),
                 "ctCount": inputs.get("ctCount").cloned().unwrap_or(serde_json::Value::Null),

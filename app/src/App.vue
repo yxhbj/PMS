@@ -34,6 +34,24 @@ const itemStatusMeta = {
 const tasks = ref([])
 
 const leftTab = ref('sources')
+const leftWidth = ref(480)
+
+function startPaneDrag (event) {
+  const startX = event.clientX
+  const startWidth = leftWidth.value
+  const move = (e) => {
+    const next = startWidth + (e.clientX - startX)
+    leftWidth.value = Math.min(Math.max(300, next), Math.round(window.innerWidth * 0.75))
+  }
+  const up = () => {
+    document.body.style.cursor = ''
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+  }
+  document.body.style.cursor = 'col-resize'
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up)
+}
 
 const selectedSourceId = ref(null)
 const selectedTaskId = ref(null)
@@ -84,7 +102,8 @@ const sourceColumns = [
 
 const resultColumns = [
   { title: '结果', key: 'name', ellipsis: true },
-  { title: 'TPS', key: 'tps', width: 90 }
+  { title: 'TPS', key: 'tps', width: 90 },
+  { title: '操作', key: 'action', width: 70 }
 ]
 
 async function api (name, args = {}) {
@@ -188,6 +207,10 @@ async function convertSource (source) {
     planId: '',
     data: source.data || ''
   })
+  if (result && result.error) {
+    message.warning(result.error)
+    return
+  }
   await refreshTasks()
   const count = (result && result.total) || 1
   leftTab.value = 'tasks'
@@ -259,6 +282,25 @@ const resultRows = computed(() => {
   }
   return rows
 })
+
+async function removeResult (row) {
+  const result = await api('remove-result', {
+    taskId: row.task.id,
+    itemId: row.result.itemId,
+    path: row.result.path
+  })
+  if (result && (result.ok || result === true)) {
+    if (selectedResultPath.value === row.result.path) {
+      selectedResultPath.value = null
+      rightPanel.mode = 'empty'
+    }
+    message.success('已删除转换结果')
+  } else {
+    message.error((result && result.error) || '删除失败')
+  }
+  await refreshResults()
+  await refreshTasks()
+}
 
 async function removeTask (task) {
   if (task.status === 'running') return
@@ -483,7 +525,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="layout">
-      <div class="left">
+      <div class="left" :style="{ flex: '0 0 ' + leftWidth + 'px' }">
         <a-card class="panel left-panel" :bordered="false">
           <a-tabs v-model:activeKey="leftTab" size="small" @change="onLeftTabChange">
             <a-tab-pane key="sources" tab="数据源">
@@ -579,14 +621,31 @@ onBeforeUnmount(() => {
                 :row-class-name="(record) => record.result.path === selectedResultPath ? 'clickable-row selected-row' : 'clickable-row'"
               >
                 <template #bodyCell="{ column, record }">
-                  <template v-if="column.key === 'name'">{{ record.result.name }}</template>
+                  <template v-if="column.key === 'name'">
+                    <div class="result-name">{{ record.result.name }}</div>
+                    <div v-if="record.result.path" class="result-path">{{ record.result.path }}</div>
+                  </template>
                   <template v-else-if="column.key === 'tps'">{{ tpsLabel(record.task.tps) }}</template>
+                  <template v-else-if="column.key === 'action'">
+                    <a-popconfirm
+                      title="删除该转换结果及其文件？"
+                      ok-text="删除"
+                      cancel-text="取消"
+                      @confirm="removeResult(record)"
+                    >
+                      <a-button size="small" type="text" danger @click.stop>
+                        <template #icon><DeleteOutlined /></template>
+                      </a-button>
+                    </a-popconfirm>
+                  </template>
                 </template>
               </a-table>
             </a-tab-pane>
           </a-tabs>
         </a-card>
       </div>
+
+      <div class="divider" @pointerdown="startPaneDrag"></div>
 
       <div class="right">
         <a-card class="panel right-panel" :bordered="false">
@@ -739,8 +798,21 @@ body {
 .header { flex: none; }
 .header h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
 .header .sub { margin: 0 0 1rem; color: #8b949e; font-size: 0.9rem; }
-.layout { flex: 1; min-height: 0; display: flex; gap: 1rem; align-items: stretch; }
-.left { flex: 0 0 480px; max-width: 480px; min-width: 0; display: flex; }
+.layout { flex: 1; min-height: 0; display: flex; align-items: stretch; }
+.left { min-width: 0; display: flex; }
+.divider { flex: none; width: 10px; cursor: col-resize; position: relative; margin: 0 4px; }
+.divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #30363d;
+  border-radius: 1px;
+}
+.divider:hover::after, .divider:active::after { background: #58a6ff; }
 .left-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .left-panel .ant-card-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .left-panel .ant-tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -769,6 +841,8 @@ body {
 }
 .patient-name { font-weight: 600; font-size: 0.9rem; }
 .patient-path { color: #8b949e; font-size: 0.78rem; word-break: break-all; }
+.result-name { font-weight: 600; font-size: 0.88rem; }
+.result-path { color: #8b949e; font-size: 0.76rem; word-break: break-all; }
 .panel {
   background: #161b22 !important;
   border: 1px solid #30363d !important;

@@ -2,6 +2,7 @@
 // Node.js main thread so the HTTP server and task-queue polling stay responsive.
 import { parentPort, workerData } from 'worker_threads'
 import { createRequire } from 'module'
+import fs from 'node:fs'
 
 const require = createRequire(import.meta.url)
 const addon = require('./node_addon.node')
@@ -9,6 +10,9 @@ const addon = require('./node_addon.node')
 const { taskId, tps, source, data, planId, output } = workerData
 
 try {
+  // Re-conversion overwrites the previous output for the same record.
+  try { fs.rmSync(output, { recursive: true, force: true }) } catch { /* ignore */ }
+
   let result
   if (tps === 'pinnacle') {
     result = JSON.parse(addon.convertPinnacle(source, output))

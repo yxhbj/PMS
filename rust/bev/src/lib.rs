@@ -121,23 +121,35 @@ pub fn compute_bev(rtplan_path: &Path, beam_number: usize) -> Result<BevAperture
         ));
     }
 
-    // Control-point-level device positions. The MLC shape comes from the
-    // final delivered control point; the jaws (which are static across the
-    // beam in most exporters) are read from the final control point when
-    // present, otherwise from the first control point.
-    let cp_devices = seq_items(aperture_cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE)?;
-    let first_cp_devices = seq_items(first_cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE)?;
+    // Control-point-level device positions. The jaws (static across the beam
+    // in most exporters) are read from the final control point when present,
+    // otherwise from the first control point. Some exporters (e.g. Eclipse
+    // static beams) write a synthesized terminal control point that carries
+    // only the cumulative meterset weight, so a missing device-position
+    // sequence is not fatal here.
+    let cp_devices =
+        seq_items(aperture_cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE).unwrap_or_default();
+    let first_cp_devices =
+        seq_items(first_cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE).unwrap_or_default();
     let (jaw_x1, jaw_x2) = jaw_pair_from(cp_devices, "ASYMX")
         .or_else(|| jaw_pair_from(first_cp_devices, "ASYMX"))
         .ok_or_else(|| "no ASYMX jaw position found in the control points".to_string())?;
     let (jaw_y1, jaw_y2) = jaw_pair_from(cp_devices, "ASYMY")
         .or_else(|| jaw_pair_from(first_cp_devices, "ASYMY"))
         .ok_or_else(|| "no ASYMY jaw position found in the control points".to_string())?;
-    let mlc_values = {
-        let device = find_device(cp_devices, "MLCX")
-            .ok_or_else(|| "control point has no MLCX position".to_string())?;
-        elem_floats(device, LEAF_JAW_POSITIONS)?
-    };
+
+    // The MLC shape comes from the last control point that actually carries
+    // MLCX positions (the synthesized terminal point of a static beam has
+    // none, and jaw-only points must be skipped).
+    let mlc_values = control_points
+        .iter()
+        .rev()
+        .find_map(|control_point| {
+            let devices = seq_items(control_point, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE).ok()?;
+            let device = find_device(devices, "MLCX")?;
+            elem_floats(device, LEAF_JAW_POSITIONS).ok()
+        })
+        .ok_or_else(|| "no control point carries MLCX leaf positions".to_string())?;
 
     let (x1_bank, x2_bank) = split_bank_major_mlc(&mlc_values, num_pairs)?;
     let mlc = pair_mlc_leaves(&x1_bank, &x2_bank, &leaf_boundaries_mm, collimator_deg)?;

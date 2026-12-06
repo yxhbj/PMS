@@ -185,6 +185,18 @@ function listConversionItems (taskId) {
   return db.prepare('SELECT * FROM conversion_task_items WHERE task_id = ? ORDER BY item_index').all(taskId).map(rowToItem)
 }
 
+function taskOutputDirs (taskId) {
+  return db.prepare('SELECT DISTINCT output FROM conversion_task_items WHERE task_id = ? AND output != \'\'').all(taskId).map((row) => row.output)
+}
+
+function removeTaskWithResults (taskId) {
+  for (const dir of taskOutputDirs(taskId)) {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* ignore */ }
+  }
+  db.prepare('DELETE FROM conversion_task_items WHERE task_id = ?').run(taskId)
+  db.prepare('DELETE FROM conversion_tasks WHERE id = ?').run(taskId)
+}
+
 function setTask (id, fields) {
   const sets = []
   const values = []
@@ -379,6 +391,21 @@ async function handleApi (req, res, url) {
       items = [{ name: path.basename(source), source, output }]
     }
 
+    // Re-converting the same source/output overwrites the previous record
+    // instead of stacking a duplicate task (and leaves the old files for the
+    // workers to overwrite). A matching task that is still running is left
+    // alone and the duplicate request is rejected.
+    const existing = db.prepare(
+      'SELECT * FROM conversion_tasks WHERE tps = ? AND source = ? AND output = ? ORDER BY rowid'
+    ).all(tps, source, output)
+    const running = existing.find((row) => row.status === 'running')
+    if (running) {
+      return json(res, { error: '该数据源正在转换中' })
+    }
+    for (const row of existing) {
+      removeTaskWithResults(row.id)
+    }
+
     const task = createConversionTask({
       name: path.basename(source),
       source,
@@ -401,8 +428,26 @@ async function handleApi (req, res, url) {
     const task = getConversionTask(value.taskId)
     if (!task) return json(res, false)
     if (task.status === 'running') return json(res, false)
-    db.prepare('DELETE FROM conversion_task_items WHERE task_id = ?').run(value.taskId)
-    db.prepare('DELETE FROM conversion_tasks WHERE id = ?').run(value.taskId)
+    removeTaskWithResults(value.taskId)
+    return json(res, true)
+  }
+
+  if (url === '/api/remove-result') {
+    const itemId = Number(value.itemId)
+    const resultPath = String(value.path || '')
+    if (!itemId || !resultPath) return json(res, { error: 'missing itemId/path' }, 400)
+    const item = db.prepare('SELECT * FROM conversion_task_items WHERE id = ?').get(itemId)
+    if (!item) return json(res, false)
+    if (item.status === 'running') return json(res, false)
+    try { fs.rmSync(resultPath, { recursive: true, force: true }) } catch (error) {
+      return json(res, { error: String(error) }, 500)
+    }
+    db.prepare('DELETE FROM conversion_task_items WHERE id = ?').run(itemId)
+    refreshTaskCounters(item.task_id)
+    const remaining = db.prepare('SELECT COUNT(*) AS n FROM conversion_task_items WHERE task_id = ?').get(item.task_id).n
+    if (remaining === 0) {
+      db.prepare('DELETE FROM conversion_tasks WHERE id = ?').run(item.task_id)
+    }
     return json(res, true)
   }
 
@@ -481,7 +526,8 @@ async function handleApi (req, res, url) {
         sets = JSON.parse(addon.listResultSets(item.output))
       } catch { /* ignore */ }
       if (sets.length) {
-        results.push({ taskId: item.taskId, source: item.name, tps: task ? task.tps : '', output: item.output, results: sets })
+        const decorated = sets.map((set) => ({ ...set, itemId: item.id }))
+        results.push({ taskId: item.taskId, source: item.name, tps: task ? task.tps : '', output: item.output, results: decorated })
       }
     }
     return json(res, results)
