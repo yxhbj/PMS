@@ -28,7 +28,6 @@ use serde::Serialize;
 // DICOM RT Plan tags used by this crate.
 const BEAM_SEQUENCE: Tag = Tag(0x300A, 0x00B0);
 const BEAM_NUMBER: Tag = Tag(0x300A, 0x00C0);
-const NUMBER_OF_CONTROL_POINTS: Tag = Tag(0x300A, 0x0110);
 const BEAM_LIMITING_DEVICE_SEQUENCE: Tag = Tag(0x300A, 0x00B6);
 const RT_BEAM_LIMITING_DEVICE_TYPE: Tag = Tag(0x300A, 0x00B8);
 const NUMBER_OF_LEAF_JAW_PAIRS: Tag = Tag(0x300A, 0x00BC);
@@ -62,6 +61,25 @@ pub struct BevAperture {
 /// Open an RT Plan and compute the BEV aperture for the beam whose
 /// `BeamNumber` equals `beam_number`.
 pub fn compute_bev(rtplan_path: &Path, beam_number: usize) -> Result<BevAperture, String> {
+    compute_bev_impl(rtplan_path, beam_number, None)
+}
+
+/// Computes the BEV aperture of one specific control point (subfield) of a
+/// beam. The setup angles and isocenter are still taken from the first
+/// control point; only the MLC/jaw shape comes from the requested point.
+pub fn compute_bev_at(
+    rtplan_path: &Path,
+    beam_number: usize,
+    cp_index: usize,
+) -> Result<BevAperture, String> {
+    compute_bev_impl(rtplan_path, beam_number, Some(cp_index))
+}
+
+fn compute_bev_impl(
+    rtplan_path: &Path,
+    beam_number: usize,
+    cp_index: Option<usize>,
+) -> Result<BevAperture, String> {
     let object = open_file(rtplan_path)
         .map_err(|error| format!("failed to open RTPLAN {}: {error}", rtplan_path.display()))?;
 
@@ -80,17 +98,6 @@ pub fn compute_bev(rtplan_path: &Path, beam_number: usize) -> Result<BevAperture
     if control_points.is_empty() {
         return Err(format!("beam {beam_number} has no control points"));
     }
-
-    // The final delivered aperture is the last control point; a single
-    // control point beam delivers the first (and only) one.
-    let number_of_control_points = elem_str(beam, NUMBER_OF_CONTROL_POINTS)
-        .ok()
-        .and_then(|text| text.parse::<usize>().ok());
-    let aperture_cp = if number_of_control_points.unwrap_or(0) > 1 || control_points.len() > 1 {
-        control_points.last().unwrap()
-    } else {
-        control_points.first().unwrap()
-    };
     let first_cp = control_points.first().unwrap();
 
     // Setup angles and isocenter come from the first control point.
@@ -121,12 +128,34 @@ pub fn compute_bev(rtplan_path: &Path, beam_number: usize) -> Result<BevAperture
         ));
     }
 
-    // Control-point-level device positions. The jaws (static across the beam
-    // in most exporters) are read from the final control point when present,
-    // otherwise from the first control point. Some exporters (e.g. Eclipse
-    // static beams) write a synthesized terminal control point that carries
-    // only the cumulative meterset weight, so a missing device-position
-    // sequence is not fatal here.
+    // Resolve the control point that supplies the aperture: an explicit index
+    // when paging subfields, otherwise the last control point that carries
+    // MLCX positions (the synthesized terminal point of a static beam has
+    // none, and jaw-only points must be skipped).
+    let mlc_control_points: Vec<&InMemDicomObject> = control_points
+        .iter()
+        .filter(|control_point| {
+            seq_items(control_point, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE)
+                .ok()
+                .and_then(|devices| find_device(devices, "MLCX"))
+                .is_some()
+        })
+        .collect();
+
+    let aperture_cp = match cp_index {
+        Some(index) => *mlc_control_points.get(index).ok_or_else(|| {
+            format!(
+                "beam {beam_number} has no deliverable control point {index} ({} available)",
+                mlc_control_points.len()
+            )
+        })?,
+        None => mlc_control_points
+            .last()
+            .copied()
+            .or(control_points.last())
+            .ok_or_else(|| format!("beam {beam_number} has no control points"))?,
+    };
+
     let cp_devices =
         seq_items(aperture_cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE).unwrap_or_default();
     let first_cp_devices =
@@ -138,18 +167,9 @@ pub fn compute_bev(rtplan_path: &Path, beam_number: usize) -> Result<BevAperture
         .or_else(|| jaw_pair_from(first_cp_devices, "ASYMY"))
         .ok_or_else(|| "no ASYMY jaw position found in the control points".to_string())?;
 
-    // The MLC shape comes from the last control point that actually carries
-    // MLCX positions (the synthesized terminal point of a static beam has
-    // none, and jaw-only points must be skipped).
-    let mlc_values = control_points
-        .iter()
-        .rev()
-        .find_map(|control_point| {
-            let devices = seq_items(control_point, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE).ok()?;
-            let device = find_device(devices, "MLCX")?;
-            elem_floats(device, LEAF_JAW_POSITIONS).ok()
-        })
-        .ok_or_else(|| "no control point carries MLCX leaf positions".to_string())?;
+    let mlc_device = find_device(cp_devices, "MLCX")
+        .ok_or_else(|| "control point has no MLCX position".to_string())?;
+    let mlc_values = elem_floats(mlc_device, LEAF_JAW_POSITIONS)?;
 
     let (x1_bank, x2_bank) = split_bank_major_mlc(&mlc_values, num_pairs)?;
     let mlc = pair_mlc_leaves(&x1_bank, &x2_bank, &leaf_boundaries_mm, collimator_deg)?;
@@ -337,6 +357,9 @@ pub struct BeamInfo {
     pub couch_deg: f64,
     pub final_meterset_weight: f64,
     pub number_of_control_points: usize,
+    /// Control points that actually carry an MLC shape (excludes the
+    /// synthesized terminal point of static beams).
+    pub deliverable_control_points: usize,
     pub number_of_leaf_jaw_pairs: usize,
     pub jaw_x1: f64,
     pub jaw_x2: f64,
@@ -396,6 +419,15 @@ pub fn list_beams(rtplan_path: &Path) -> Result<Vec<BeamInfo>, String> {
             couch_deg: elem_float(first_cp, PATIENT_SUPPORT_ANGLE).unwrap_or(0.0),
             final_meterset_weight,
             number_of_control_points: control_points.len(),
+            deliverable_control_points: control_points
+                .iter()
+                .filter(|cp| {
+                    seq_items(cp, BEAM_LIMITING_DEVICE_POSITION_SEQUENCE)
+                        .ok()
+                        .and_then(|devices| find_device(devices, "MLCX"))
+                        .is_some()
+                })
+                .count(),
             number_of_leaf_jaw_pairs,
             jaw_x1,
             jaw_x2,

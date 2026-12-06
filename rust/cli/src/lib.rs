@@ -293,7 +293,7 @@ pub fn run_dvh(command: DvhCommand) -> ExitCode {
             roi,
             format,
             out,
-        } => run_dvh_from_dicom(dose, structure, roi, format, out),
+        } => run_dvh_from_dicom(dose, structure, roi, DvhParams::default(), format, out),
     }
 }
 
@@ -321,6 +321,7 @@ pub fn run_dvh_from_dicom(
     dose: PathBuf,
     structure: PathBuf,
     roi_filter: Vec<String>,
+    params: DvhParams,
     format: DvhFormat,
     out: Option<PathBuf>,
 ) -> ExitCode {
@@ -341,7 +342,7 @@ pub fn run_dvh_from_dicom(
     if !roi_filter.is_empty() {
         rois.retain(|roi| roi_filter.iter().any(|name| name == &roi.name));
     }
-    emit_dvh_output(&grid, &rois, &DvhParams::default(), format, out)
+    emit_dvh_output(&grid, &rois, &params, format, out)
 }
 
 fn emit_dvh_output(
@@ -474,8 +475,13 @@ pub fn run_bev(
     beam: usize,
     output: Option<PathBuf>,
     ct: Option<PathBuf>,
+    cp_index: Option<usize>,
 ) -> ExitCode {
-    let aperture = match bev::compute_bev(&input, beam) {
+    let aperture = match cp_index {
+        Some(index) => bev::compute_bev_at(&input, beam, index),
+        None => bev::compute_bev(&input, beam),
+    };
+    let aperture = match aperture {
         Ok(aperture) => aperture,
         Err(error) => {
             log_out!("failed to compute BEV for {}: {error}", input.display());
@@ -2612,8 +2618,14 @@ pub fn render_orthogonal(
     std::fs::read(&tmp).map_err(|error| error.to_string())
 }
 
-/// Renders a BEV image (DRR background + aperture overlay) for one beam.
-pub fn render_bev(rtplan: &Path, beam: u64, ct_dir: Option<&Path>) -> Result<Vec<u8>, String> {
+/// Renders a BEV image (DRR background + aperture overlay) for one beam (or
+/// one control point / subfield of that beam).
+pub fn render_bev(
+    rtplan: &Path,
+    beam: u64,
+    ct_dir: Option<&Path>,
+    cp_index: Option<usize>,
+) -> Result<Vec<u8>, String> {
     clear_log();
     let tmp = web_ui::temp_png_path();
     let status = run_bev(
@@ -2621,6 +2633,7 @@ pub fn render_bev(rtplan: &Path, beam: u64, ct_dir: Option<&Path>) -> Result<Vec
         beam as usize,
         Some(tmp.clone()),
         ct_dir.map(Path::to_path_buf),
+        cp_index,
     );
     if status != ExitCode::SUCCESS {
         return Err(take_log_or("BEV render failed"));
@@ -2629,17 +2642,51 @@ pub fn render_bev(rtplan: &Path, beam: u64, ct_dir: Option<&Path>) -> Result<Vec
 }
 
 /// Computes DVH from DICOM RTDOSE + RTSTRUCT and returns the JSON text.
+/// `max_dose` caps the dose axis (when omitted it extends past the data
+/// maximum so the curve tail is not clipped) and `dose_step` controls the
+/// histogram bin width.
 pub fn dvh_from_dicom_json(
     dose: &Path,
     structure: &Path,
     roi_filter: Vec<String>,
+    max_dose: Option<f64>,
+    dose_step: Option<f64>,
 ) -> Result<String, String> {
     clear_log();
+
+    let grid = dicom_dvh::read_rtdose(dose).map_err(|error| {
+        take_log_or(&format!(
+            "failed to read RTDOSE {}: {error}",
+            dose.display()
+        ))
+    })?;
+    let data_max = grid.values.iter().copied().fold(0.0f32, f32::max) as f64;
+
+    let max_dose = max_dose
+        .filter(|value| *value > 0.0)
+        .or_else(|| {
+            // Leave headroom so the low-dose tail is fully visible.
+            (data_max > 0.0).then(|| round_up_nice(data_max * 1.1))
+        })
+        .unwrap_or(1.0);
+    let dose_step = dose_step
+        .filter(|value| *value > 0.0)
+        .unwrap_or(max_dose / 200.0);
+    let bin_count = ((max_dose / dose_step).round() as usize).clamp(2, 4000);
+
+    let params = DvhParams {
+        bin_count,
+        min_dose: Some(0.0),
+        max_dose: Some(max_dose),
+        eud_a: 1.0,
+    };
+
     let tmp = web_ui::temp_png_path().with_extension("json");
     let status = run_dvh_from_dicom(
         dose.to_path_buf(),
         structure.to_path_buf(),
         roi_filter,
+        params,
         DvhFormat::Json,
         Some(tmp.clone()),
     );
@@ -2647,6 +2694,26 @@ pub fn dvh_from_dicom_json(
         return Err(take_log_or("DVH extraction failed"));
     }
     std::fs::read_to_string(&tmp).map_err(|error| error.to_string())
+}
+
+/// Rounds `value` up to a "nice" axis maximum (1, 2 or 5 x 10^k).
+fn round_up_nice(value: f64) -> f64 {
+    if value <= 0.0 {
+        return 1.0;
+    }
+    let exponent = value.log10().floor();
+    let magnitude = 10f64.powf(exponent);
+    let normalized = value / magnitude;
+    let nice = if normalized <= 1.0 {
+        1.0
+    } else if normalized <= 2.0 {
+        2.0
+    } else if normalized <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    nice * magnitude
 }
 
 /// Shows a native file/folder picker and returns the chosen path, if any.

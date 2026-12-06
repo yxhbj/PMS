@@ -187,13 +187,23 @@ pub fn plan_info(rtplan: String) -> String {
     cli::plan_info(Path::new(&rtplan)).to_string()
 }
 
-/// Renders a BEV image (DRR background + aperture overlay) for one beam.
+/// Renders a BEV image (DRR background + aperture overlay) for one beam, or
+/// one control point / subfield of that beam when `cp_index` is non-negative.
 #[napi]
-pub fn render_bev(rtplan: String, beam: u32, ct_dir: Option<String>) -> String {
+pub fn render_bev(
+    rtplan: String,
+    beam: u32,
+    ct_dir: Option<String>,
+    cp_index: Option<i64>,
+) -> String {
+    let cp_index = cp_index
+        .filter(|value| *value >= 0)
+        .map(|value| value as usize);
     match cli::render_bev(
         Path::new(&rtplan),
         beam as u64,
         ct_dir.as_deref().map(Path::new),
+        cp_index,
     ) {
         Ok(bytes) => json!({
             "ok": true,
@@ -205,9 +215,22 @@ pub fn render_bev(rtplan: String, beam: u32, ct_dir: Option<String>) -> String {
 }
 
 /// Computes DVH from DICOM RTDOSE + RTSTRUCT and returns the JSON text.
+/// `max_dose` and `dose_step` set the dose-axis upper bound and bin width.
 #[napi]
-pub fn dvh_from_dicom(dose: String, structure: String, roi: Vec<String>) -> String {
-    match cli::dvh_from_dicom_json(Path::new(&dose), Path::new(&structure), roi) {
+pub fn dvh_from_dicom(
+    dose: String,
+    structure: String,
+    roi: Vec<String>,
+    max_dose: Option<f64>,
+    dose_step: Option<f64>,
+) -> String {
+    match cli::dvh_from_dicom_json(
+        Path::new(&dose),
+        Path::new(&structure),
+        roi,
+        max_dose,
+        dose_step,
+    ) {
         Ok(json) => json,
         Err(message) => err(message),
     }

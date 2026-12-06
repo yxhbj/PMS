@@ -468,12 +468,19 @@ async function handleApi (req, res, url) {
   }
 
   if (url === '/api/viewer-dvh') {
-    const result = addon.dvhFromDicom(value.rtdose || '', value.rtstruct || '', value.roi || [])
+    const maxDose = value.maxDose != null ? Number(value.maxDose) : null
+    const doseStep = value.doseStep != null ? Number(value.doseStep) : null
+    const result = addon.dvhFromDicom(value.rtdose || '', value.rtstruct || '', value.roi || [], maxDose, doseStep)
     return json(res, { ok: true, data: JSON.parse(result) })
   }
 
   if (url === '/api/viewer-bev') {
-    const result = JSON.parse(addon.renderBev(value.rtplan || '', Number(value.beam || 1), value.ctDir || null))
+    const result = JSON.parse(addon.renderBev(
+      value.rtplan || '',
+      Number(value.beam || 1),
+      value.ctDir || null,
+      value.cpIndex != null ? Number(value.cpIndex) : null
+    ))
     return json(res, result)
   }
 

@@ -203,6 +203,17 @@ fn overlay_contour(
     if contour.points.is_empty() {
         return;
     }
+    // A single-point contour is a point of interest (isocentre, marker, ...);
+    // draw it as a crosshair instead of a zero-length polygon.
+    if contour.points.len() == 1 {
+        let point = contour.points[0];
+        if (point[2] - z_mm).abs() <= tolerance {
+            let cx = ((point[0] - volume.origin_mm[0]) / volume.spacing_mm[0]).round() as i64;
+            let cy = ((point[1] - volume.origin_mm[1]) / volume.spacing_mm[1]).round() as i64;
+            draw_crosshair(rgba, volume.columns, volume.rows, cx, cy, color);
+        }
+        return;
+    }
     let points: Vec<(f64, f64)> = contour
         .points
         .iter()
@@ -485,10 +496,17 @@ fn render_coronal(
         }
     }
 
+    // Scale the inferior-superior axis by the voxel aspect ratio so one
+    // pixel represents the same physical distance on both axes.
+    let dst_height = ((rows_out as f64 * volume.spacing_mm[2] / volume.spacing_mm[0]).round()
+        as usize)
+        .clamp(1, 8192);
+    let rgba = resize_vertical(&rgba, cols, rows_out, dst_height);
+
     SliceRender {
         rgba,
         width: volume.columns,
-        height: volume.slices,
+        height: dst_height as u32,
     }
 }
 
@@ -540,10 +558,17 @@ fn render_sagittal(
         }
     }
 
+    // Scale the inferior-superior axis by the voxel aspect ratio so one
+    // pixel represents the same physical distance on both axes.
+    let dst_height = ((height as f64 * volume.spacing_mm[2] / volume.spacing_mm[1]).round()
+        as usize)
+        .clamp(1, 8192);
+    let rgba = resize_vertical(&rgba, rows_out, height, dst_height);
+
     SliceRender {
         rgba,
         width: volume.rows,
-        height: volume.slices,
+        height: dst_height as u32,
     }
 }
 
@@ -620,9 +645,6 @@ fn overlay_contour_mpr(
     let height = volume.slices;
     let points = &contour.points;
     let n = points.len();
-    if n < 2 {
-        return;
-    }
 
     let project = |p: [f64; 3]| -> (f64, f64) {
         let z_index = (p[2] - volume.origin_mm[2]) / volume.spacing_mm[2];
@@ -634,6 +656,26 @@ fn overlay_contour_mpr(
         };
         (col, row)
     };
+
+    if n == 1 {
+        let point = points[0];
+        let coordinate = if axis == 1 { point[1] } else { point[0] };
+        if (coordinate - plane_mm).abs() <= tolerance {
+            let (col, row) = project(point);
+            draw_crosshair(
+                rgba,
+                width,
+                height,
+                col.round() as i64,
+                row.round() as i64,
+                color,
+            );
+        }
+        return;
+    }
+    if n < 2 {
+        return;
+    }
 
     let mut hits = Vec::new();
     for index in 0..n {
@@ -669,4 +711,31 @@ fn overlay_contour_mpr(
             }
         }
     }
+}
+
+/// Draws a small crosshair centred on `(cx, cy)`.
+fn draw_crosshair(rgba: &mut [u8], width: u32, height: u32, cx: i64, cy: i64, color: [u8; 3]) {
+    for dx in -3..=3 {
+        set_pixel(rgba, width, height, cx + dx, cy, color);
+    }
+    for dy in -3..=3 {
+        set_pixel(rgba, width, height, cx, cy + dy, color);
+    }
+}
+
+/// Vertically resizes an RGBA buffer using nearest-neighbour sampling.
+fn resize_vertical(rgba: &[u8], width: usize, src_h: usize, dst_h: usize) -> Vec<u8> {
+    if src_h == dst_h {
+        return rgba.to_vec();
+    }
+    let mut out = vec![0u8; width * dst_h * 4];
+    for dst_row in 0..dst_h {
+        let src_row = (((dst_row as f64 + 0.5) * src_h as f64 / dst_h as f64) as usize)
+            .min(src_h.saturating_sub(1));
+        let src_start = src_row * width * 4;
+        let dst_start = dst_row * width * 4;
+        out[dst_start..dst_start + width * 4]
+            .copy_from_slice(&rgba[src_start..src_start + width * 4]);
+    }
+    out
 }
