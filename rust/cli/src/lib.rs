@@ -2181,9 +2181,70 @@ pub fn viewer_inputs(output: &Path) -> serde_json::Value {
     }))
 }
 
-/// Lists the converted output files (`.dcm` / `.json`) under `output`.
+/// Lists the converted DICOM RT files (`.dcm` / `.json`) under `output`.
 pub fn list_output_files(output: &Path) -> Vec<String> {
     web_ui::list_output_files(output)
+}
+
+/// Enumerates the convertible result sets under `output`.
+///
+/// A result set is a directory that directly contains `.dcm` files (a single
+/// patient, or one patient of an institution conversion). Each entry carries
+/// the viewer inputs (CT dir, RTDOSE/RTSTRUCT/RTPLAN) so the UI can open the
+/// viewer directly on any folder conversion result.
+pub fn list_result_sets(output: &Path) -> serde_json::Value {
+    fn dir_has_dicom_files(dir: &Path) -> bool {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.path().is_file()
+                        && entry
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("dcm"))
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![output.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if dir_has_dicom_files(&dir) {
+            let inputs = web_ui::viewer_inputs(&serde_json::json!({
+                "output": dir.display().to_string(),
+            }));
+            results.push(serde_json::json!({
+                "name": dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| dir.display().to_string()),
+                "path": dir.display().to_string(),
+                "ctDir": inputs.get("ctDir").cloned().unwrap_or(serde_json::Value::Null),
+                "ctCount": inputs.get("ctCount").cloned().unwrap_or(serde_json::Value::Null),
+                "rtdose": inputs.get("rtdose").cloned().unwrap_or(serde_json::Value::Null),
+                "rtstruct": inputs.get("rtstruct").cloned().unwrap_or(serde_json::Value::Null),
+                "rtplan": inputs.get("rtplan").cloned().unwrap_or(serde_json::Value::Null),
+            }));
+            continue;
+        }
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut children: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect();
+            children.sort();
+            for child in children {
+                stack.push(child);
+            }
+        }
+    }
+
+    results.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    serde_json::Value::Array(results)
 }
 
 /// Renders one CT slice (with optional dose colorwash and contour overlay).

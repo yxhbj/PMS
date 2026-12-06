@@ -98,6 +98,12 @@ pub fn list_output_files(output: String) -> Vec<String> {
     cli::list_output_files(Path::new(&output))
 }
 
+/// Enumerates the convertible result sets under `output` (JSON array).
+#[napi]
+pub fn list_result_sets(output: String) -> String {
+    cli::list_result_sets(Path::new(&output)).to_string()
+}
+
 /// Renders one CT slice (with optional dose colorwash and contour overlay).
 #[napi]
 pub fn render_slice(

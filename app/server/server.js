@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, '..', 'dist')
+const SOURCES_FILE = path.join(__dirname, 'sources.json')
 
 let addon
 try {
@@ -22,6 +23,19 @@ try {
 
 const tasks = new Map()
 let taskSeq = 0
+
+// ---- data sources (persisted) ----
+function loadSources () {
+  try {
+    return JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+function saveSources (sources) {
+  fs.writeFileSync(SOURCES_FILE, JSON.stringify(sources, null, 2), 'utf8')
+}
 
 function readBody (req) {
   return new Promise((resolve) => {
@@ -175,6 +189,45 @@ async function handleApi (req, res, url) {
 
   if (url === '/api/dvh') {
     return json(res, JSON.parse(addon.computeDvh(body)))
+  }
+
+  if (url === '/api/list-sources') {
+    return json(res, loadSources())
+  }
+
+  if (url === '/api/add-source') {
+    const sources = loadSources()
+    const item = {
+      id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+      name: (value.name || '').trim(),
+      tps: value.tps || 'pinnacle',
+      path: (value.path || '').trim(),
+      data: value.data || ''
+    }
+    if (!item.name) return json(res, { error: 'missing name' }, 400)
+    if (!item.path) return json(res, { error: 'missing path' }, 400)
+    sources.push(item)
+    saveSources(sources)
+    return json(res, sources)
+  }
+
+  if (url === '/api/remove-source') {
+    const sources = loadSources().filter((s) => s.id !== value.id)
+    saveSources(sources)
+    return json(res, sources)
+  }
+
+  if (url === '/api/list-results') {
+    const results = []
+    for (const task of tasks.values()) {
+      if (task.status !== 'success') continue
+      let sets = []
+      try {
+        sets = JSON.parse(addon.listResultSets(task.output))
+      } catch { /* ignore */ }
+      results.push({ taskId: task.id, source: task.source, tps: task.tps, output: task.output, results: sets })
+    }
+    return json(res, results)
   }
 
   return json(res, { error: 'not found' }, 404)
