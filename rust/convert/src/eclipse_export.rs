@@ -2664,8 +2664,7 @@ mod tests {
 
     #[test]
     fn material_density_uses_only_the_referenced_images_scanner() {
-        let root =
-            std::env::temp_dir().join(format!("pms-density-binding-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("pms-density-binding-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("calibration.txt"), "VARIAN_VA_INTERNAL_CT_CURVE_1.2\nElectron_Density,Approved synthetic\n-1000,0\n0,1\n1000,1.5\n").unwrap();
         let mut snapshot: crate::eclipse_archive::EclipseSqlSnapshot = serde_json::from_str(

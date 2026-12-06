@@ -492,8 +492,7 @@ mod tests {
 
     #[test]
     fn writes_readable_ct_identity_geometry_and_pixels() {
-        let output =
-            std::env::temp_dir().join(format!("pms-export-ct-{}.dcm", std::process::id()));
+        let output = std::env::temp_dir().join(format!("pms-export-ct-{}.dcm", std::process::id()));
         let _ = std::fs::remove_file(&output);
         write_ct_slice(&CtSliceWriteRequest {
             output_file: output.clone(),
