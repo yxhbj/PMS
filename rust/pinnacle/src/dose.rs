@@ -96,6 +96,51 @@ pub fn dose_image_position_mm(grid: &DoseGridSpec) -> [f64; 3] {
     ]
 }
 
+/// Reads `plan.Pinnacle.Machines` and maps each energy name to its
+/// `DosePerMuAtCalibration` (cGy/MU at the calibration point).
+pub fn machine_dose_per_mu(path: &Path) -> Result<std::collections::HashMap<String, f64>> {
+    let text = crate::image::read_text_lossy(path)?;
+    let mut map = std::collections::HashMap::new();
+    for block in crate::trial::find_blocks(&text, "MachineEnergy ={") {
+        let name = crate::trial::field_value(&block, "Name");
+        let calibration = crate::trial::find_blocks(&block, "OutputFactor ={")
+            .into_iter()
+            .next()
+            .and_then(|factor| crate::trial::number_value(&factor, "DosePerMuAtCalibration"))
+            .unwrap_or(0.0);
+        if !name.is_empty() {
+            map.insert(name, calibration);
+        }
+    }
+    Ok(map)
+}
+
+/// Resolves a beam's monitor units.
+///
+/// Beams with an explicit `MUForODM` use it directly. Otherwise, for a
+/// `Set Monitor Units` prescription the MU is the prescription total times the
+/// beam weight (stored as percent); for a `Prescribe` plan the MU is derived
+/// from `MonitorUnitInfo` (prescription dose over normalized dose scaled by the
+/// machine's calibration dose-per-MU), mirroring PMS.
+pub fn beam_monitor_units(
+    beam: &crate::trial::Beam,
+    prescription: Option<&crate::trial::Prescription>,
+    dose_per_mu_at_calibration: f64,
+) -> f64 {
+    if beam.mu > 0.0 {
+        return beam.mu;
+    }
+    if let Some(rx) = prescription {
+        if rx.method == "Set Monitor Units" && rx.monitor_units > 0.0 {
+            return rx.monitor_units * (beam.weight_percent / 100.0);
+        }
+    }
+    if beam.normalized_dose > 0.0 && dose_per_mu_at_calibration > 0.0 {
+        return beam.prescription_dose / (beam.normalized_dose * dose_per_mu_at_calibration);
+    }
+    0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

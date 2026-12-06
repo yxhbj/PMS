@@ -34,8 +34,15 @@ pub struct Beam {
     pub set_beam_type: String,
     pub isocenter_name: String,
     pub prescription_name: String,
-    /// Monitor units for the beam (`MUForODM`).
+    /// Monitor units for the beam (`MUForODM` at beam level).
     pub mu: f64,
+    /// Beam weight in percent (beam-level `Weight`, `iBeam_QWeight`).
+    pub weight_percent: f64,
+    /// `MonitorUnitInfo.PrescriptionDose` (cGy for photons, Gy for electrons).
+    pub prescription_dose: f64,
+    /// `MonitorUnitInfo.NormalizedDose` (unitless ratio for photons,
+    /// Gy/MU for electrons).
+    pub normalized_dose: f64,
     /// XDR index of the per-beam dose volume (`DoseVolume = \XDR:N\`).
     pub dose_volume_xdr: Option<u32>,
     pub control_points: Vec<ControlPoint>,
@@ -51,6 +58,8 @@ pub struct Prescription {
     pub monitor_units: f64,
     pub fractions: f64,
     pub roi_name: String,
+    /// Prescription method (`Set Monitor Units`, `Prescribe`, ...).
+    pub method: String,
 }
 
 /// A parsed plan trial.
@@ -128,6 +137,17 @@ fn parse_beam(block: &str) -> Beam {
         .map(|entry| parse_control_point(&entry))
         .collect::<Vec<_>>();
 
+    let (prescription_dose, normalized_dose) = find_blocks(block, "MonitorUnitInfo ={")
+        .into_iter()
+        .next()
+        .map(|monitor_info| {
+            (
+                number_value(&monitor_info, "PrescriptionDose").unwrap_or(0.0),
+                number_value(&monitor_info, "NormalizedDose").unwrap_or(0.0),
+            )
+        })
+        .unwrap_or((0.0, 0.0));
+
     Beam {
         name: field_value(head, "Name"),
         machine_name_and_version: field_value(head, "MachineNameAndVersion"),
@@ -136,7 +156,10 @@ fn parse_beam(block: &str) -> Beam {
         set_beam_type: field_value(head, "SetBeamType"),
         isocenter_name: field_value(head, "IsocenterName"),
         prescription_name: field_value(head, "PrescriptionName"),
-        mu: number_value(block, "MUForODM").unwrap_or(0.0),
+        mu: top_level_number_value(block, "MUForODM").unwrap_or(0.0),
+        weight_percent: top_level_number_value(block, "Weight").unwrap_or(0.0),
+        prescription_dose,
+        normalized_dose,
         dose_volume_xdr: xdr_index_value(block, "DoseVolume"),
         control_points,
     }
@@ -188,6 +211,7 @@ fn parse_prescription(block: &str) -> Prescription {
         monitor_units: number_value(block, "RequestedMonitorUnitsPerFraction").unwrap_or(0.0),
         fractions: number_value(block, "NumberOfFractions").unwrap_or(0.0),
         roi_name: field_value(block, "PrescriptionRoi"),
+        method: field_value(block, "Method"),
     }
 }
 
@@ -223,7 +247,7 @@ pub(crate) fn find_blocks(text: &str, marker: &str) -> Vec<String> {
 }
 
 /// Reads a `key = value;` or `key : value` scalar from the first matching line.
-fn field_value(block: &str, key: &str) -> String {
+pub(crate) fn field_value(block: &str, key: &str) -> String {
     for line in block.lines() {
         let line = line.trim();
         if let Some((name, value)) = split_field_line(line) {
@@ -236,7 +260,7 @@ fn field_value(block: &str, key: &str) -> String {
 }
 
 /// Reads the first numeric `key = <number>;` occurrence.
-fn number_value(block: &str, key: &str) -> Option<f64> {
+pub(crate) fn number_value(block: &str, key: &str) -> Option<f64> {
     for line in block.lines() {
         let line = line.trim();
         if let Some((name, value)) = split_field_line(line) {
@@ -244,6 +268,33 @@ fn number_value(block: &str, key: &str) -> Option<f64> {
                 if let Ok(number) = value.parse::<f64>() {
                     return Some(number);
                 }
+            }
+        }
+    }
+    None
+}
+
+/// Reads a numeric `key = <number>;` scalar that sits directly inside the
+/// block (brace depth 1), ignoring same-named fields in nested blocks such as
+/// `ODM ={ ... }` or `ControlPointList`.
+fn top_level_number_value(block: &str, key: &str) -> Option<f64> {
+    let mut depth = 0usize;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if depth == 1 {
+            if let Some((name, value)) = split_field_line(trimmed) {
+                if name == key {
+                    if let Ok(number) = value.parse::<f64>() {
+                        return Some(number);
+                    }
+                }
+            }
+        }
+        for ch in trimmed.chars() {
+            match ch {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
             }
         }
     }

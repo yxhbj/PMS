@@ -18,7 +18,10 @@ mod trial;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub use dose::{dose_image_position_mm, read_dose_volume, sum_dose_volumes, to_dicom_order};
+pub use dose::{
+    beam_monitor_units, dose_image_position_mm, machine_dose_per_mu, read_dose_volume,
+    sum_dose_volumes, to_dicom_order,
+};
 pub use header::{parse_image_info, ImageHeader, ImageInfoEntry};
 pub use image::ImageSet;
 pub use machine::{parse_machine_file, LeafPairGeometry, Machine};

@@ -1912,7 +1912,23 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
     };
 
     let voxel_count = grid.dimensions[0] * grid.dimensions[1] * grid.dimensions[2];
-    let beam_mu: Vec<f64> = trial.beams.iter().map(|beam| beam.mu).collect();
+    let machine_cal =
+        pinnacle::machine_dose_per_mu(&plan_dir.join("plan.Pinnacle.Machines")).unwrap_or_default();
+    let beam_mu: Vec<f64> = trial
+        .beams
+        .iter()
+        .map(|beam| {
+            let prescription = trial
+                .prescriptions
+                .iter()
+                .find(|rx| rx.name == beam.prescription_name);
+            let calibration = machine_cal
+                .get(&beam.machine_energy_name)
+                .copied()
+                .unwrap_or(0.0);
+            pinnacle::beam_monitor_units(beam, prescription, calibration)
+        })
+        .collect();
     let beam_indices: Vec<Option<u32>> = trial
         .beams
         .iter()
@@ -1926,6 +1942,14 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
             return ExitCode::from(1);
         }
     };
+
+    if summed.iter().all(|value| *value == 0.0) {
+        log_out!(
+            "dose is empty: no beam monitor units could be resolved for plan {plan} \
+             (beam MUForODM missing and MonitorUnitInfo calibration unavailable)"
+        );
+        return ExitCode::from(1);
+    }
 
     let fractions = trial
         .prescriptions
