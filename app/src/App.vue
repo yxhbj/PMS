@@ -519,6 +519,12 @@ async function loadCtSlice (axis) {
   }
 }
 
+const ctRenderTimers = {}
+function scheduleCtSlice (axis) {
+  if (ctRenderTimers[axis]) clearTimeout(ctRenderTimers[axis])
+  ctRenderTimers[axis] = setTimeout(() => loadCtSlice(axis), 100)
+}
+
 async function selectBeam (beam) {
   viewer.beam = beam.beam_number
   viewer.beamInfo = beam
@@ -859,7 +865,7 @@ onBeforeUnmount(() => {
                             :min="0"
                             :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
                             style="flex: 1; min-width: 160px"
-                            @change="loadCtSlice('axial')"
+                            @change="scheduleCtSlice('axial')"
                           />
                           <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
                           <span class="zoom-btns">
@@ -911,7 +917,7 @@ onBeforeUnmount(() => {
                               :min="0"
                               :max="Math.max(0, (viewer.inputs && viewer.inputs.ctRows ? viewer.inputs.ctRows - 1 : 0))"
                               style="flex: 1; min-width: 0"
-                              @change="loadCtSlice('coronal')"
+                              @change="scheduleCtSlice('coronal')"
                             />
                             <span class="slice-count">{{ viewer.coronalIndex + 1 }}/{{ viewer.inputs ? viewer.inputs.ctRows : 0 }}</span>
                           </div>
@@ -925,7 +931,7 @@ onBeforeUnmount(() => {
                               :min="0"
                               :max="Math.max(0, (viewer.inputs && viewer.inputs.ctColumns ? viewer.inputs.ctColumns - 1 : 0))"
                               style="flex: 1; min-width: 0"
-                              @change="loadCtSlice('sagittal')"
+                              @change="scheduleCtSlice('sagittal')"
                             />
                             <span class="slice-count">{{ viewer.sagittalIndex + 1 }}/{{ viewer.inputs ? viewer.inputs.ctColumns : 0 }}</span>
                           </div>

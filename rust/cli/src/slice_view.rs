@@ -12,6 +12,7 @@ pub struct SliceRender {
     pub height: u32,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_ct_slice(
     volume: &drr::CtVolume,
     index: usize,
@@ -20,6 +21,7 @@ pub fn render_ct_slice(
     dose: Option<&DoseGrid>,
     rois: Option<&[Roi]>,
     roi_filter: &[String],
+    max_dose: f64,
 ) -> SliceRender {
     let z = index.min((volume.slices - 1) as usize);
     let frame = (volume.rows * volume.columns) as usize;
@@ -38,7 +40,7 @@ pub fn render_ct_slice(
     let z_mm = volume.origin_mm[2] + z as f64 * volume.spacing_mm[2];
 
     if let Some(grid) = dose {
-        overlay_dose(&mut rgba, volume, grid, z_mm);
+        overlay_dose(&mut rgba, volume, grid, z_mm, max_dose);
     }
 
     if let Some(rois) = rois {
@@ -90,8 +92,13 @@ fn roi_color(index: usize) -> [u8; 3] {
     ROI_COLORS[index % ROI_COLORS.len()]
 }
 
-fn overlay_dose(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid, z_mm: f64) {
-    let max_dose = grid.values.iter().copied().fold(0.0f32, f32::max);
+fn overlay_dose(
+    rgba: &mut [u8],
+    volume: &drr::CtVolume,
+    grid: &DoseGrid,
+    z_mm: f64,
+    max_dose: f64,
+) {
     if max_dose <= 0.0 {
         return;
     }
@@ -103,7 +110,7 @@ fn overlay_dose(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid, z_mm: 
             if dose <= 0.0 {
                 continue;
             }
-            let t = (dose / f64::from(max_dose)).clamp(0.0, 1.0);
+            let t = (dose / max_dose).clamp(0.0, 1.0);
             let (r, g, b) = dose_color(t);
             let offset = ((row * volume.columns + col) * 4) as usize;
             let alpha = 0.45;
@@ -444,14 +451,22 @@ pub fn render_mpr_slice(
     dose: Option<&DoseGrid>,
     rois: Option<&[Roi]>,
     roi_filter: &[String],
+    max_dose: f64,
 ) -> SliceRender {
     match axis {
-        MprAxis::Axial => render_ct_slice(volume, index, window, level, dose, rois, roi_filter),
-        MprAxis::Coronal => render_coronal(volume, index, window, level, dose, rois, roi_filter),
-        MprAxis::Sagittal => render_sagittal(volume, index, window, level, dose, rois, roi_filter),
+        MprAxis::Axial => render_ct_slice(
+            volume, index, window, level, dose, rois, roi_filter, max_dose,
+        ),
+        MprAxis::Coronal => render_coronal(
+            volume, index, window, level, dose, rois, roi_filter, max_dose,
+        ),
+        MprAxis::Sagittal => render_sagittal(
+            volume, index, window, level, dose, rois, roi_filter, max_dose,
+        ),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_coronal(
     volume: &drr::CtVolume,
     y_index: usize,
@@ -460,6 +475,7 @@ fn render_coronal(
     dose: Option<&DoseGrid>,
     rois: Option<&[Roi]>,
     roi_filter: &[String],
+    max_dose: f64,
 ) -> SliceRender {
     let y = y_index.min((volume.rows - 1) as usize);
     let cols = volume.columns as usize;
@@ -481,7 +497,7 @@ fn render_coronal(
 
     let y_mm = volume.origin_mm[1] + y as f64 * volume.spacing_mm[1];
     if let Some(grid) = dose {
-        overlay_dose_coronal(&mut rgba, volume, grid, y_mm);
+        overlay_dose_coronal(&mut rgba, volume, grid, y_mm, max_dose);
     }
     if let Some(rois) = rois {
         let tolerance = volume.spacing_mm[1] * 0.6;
@@ -510,6 +526,7 @@ fn render_coronal(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_sagittal(
     volume: &drr::CtVolume,
     x_index: usize,
@@ -518,6 +535,7 @@ fn render_sagittal(
     dose: Option<&DoseGrid>,
     rois: Option<&[Roi]>,
     roi_filter: &[String],
+    max_dose: f64,
 ) -> SliceRender {
     let x = x_index.min((volume.columns - 1) as usize);
     let rows_out = volume.rows as usize;
@@ -543,7 +561,7 @@ fn render_sagittal(
 
     let x_mm = volume.origin_mm[0] + x as f64 * volume.spacing_mm[0];
     if let Some(grid) = dose {
-        overlay_dose_sagittal(&mut rgba, volume, grid, x_mm);
+        overlay_dose_sagittal(&mut rgba, volume, grid, x_mm, max_dose);
     }
     if let Some(rois) = rois {
         let tolerance = volume.spacing_mm[0] * 0.6;
@@ -572,8 +590,13 @@ fn render_sagittal(
     }
 }
 
-fn overlay_dose_coronal(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid, y_mm: f64) {
-    let max_dose = grid.values.iter().copied().fold(0.0f32, f32::max);
+fn overlay_dose_coronal(
+    rgba: &mut [u8],
+    volume: &drr::CtVolume,
+    grid: &DoseGrid,
+    y_mm: f64,
+    max_dose: f64,
+) {
     if max_dose <= 0.0 {
         return;
     }
@@ -588,7 +611,7 @@ fn overlay_dose_coronal(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid
             if dose <= 0.0 {
                 continue;
             }
-            let t = (dose / f64::from(max_dose)).clamp(0.0, 1.0);
+            let t = (dose / max_dose).clamp(0.0, 1.0);
             let (r, g, b) = dose_color(t);
             let offset = (out_row * cols + x) * 4;
             let alpha = 0.45;
@@ -599,8 +622,13 @@ fn overlay_dose_coronal(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid
     }
 }
 
-fn overlay_dose_sagittal(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid, x_mm: f64) {
-    let max_dose = grid.values.iter().copied().fold(0.0f32, f32::max);
+fn overlay_dose_sagittal(
+    rgba: &mut [u8],
+    volume: &drr::CtVolume,
+    grid: &DoseGrid,
+    x_mm: f64,
+    max_dose: f64,
+) {
     if max_dose <= 0.0 {
         return;
     }
@@ -615,7 +643,7 @@ fn overlay_dose_sagittal(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGri
             if dose <= 0.0 {
                 continue;
             }
-            let t = (dose / f64::from(max_dose)).clamp(0.0, 1.0);
+            let t = (dose / max_dose).clamp(0.0, 1.0);
             let (r, g, b) = dose_color(t);
             let offset = (out_row * cols + y) * 4;
             let alpha = 0.45;

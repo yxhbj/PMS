@@ -9,12 +9,93 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Mutex, OnceLock};
 
 use dvh::{compute_dvh, DoseGrid, DvhParams, Roi};
 use serde::{Deserialize, Serialize};
 
 thread_local! {
     static LOG: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// In-process cache of decoded viewer inputs (CT volume, dose grid, ROI set),
+/// keyed by file/directory path. The Node service is long-lived, so reusing
+/// these across slice renders avoids re-reading hundreds of DICOM files for
+/// every paging step. Each map is capped so the cache cannot grow unbounded.
+struct ViewerCache {
+    volumes: std::collections::HashMap<PathBuf, drr::CtVolume>,
+    doses: std::collections::HashMap<PathBuf, DoseGrid>,
+    dose_max: std::collections::HashMap<PathBuf, f64>,
+    structs: std::collections::HashMap<PathBuf, Vec<Roi>>,
+}
+
+fn viewer_cache() -> &'static Mutex<ViewerCache> {
+    static CACHE: OnceLock<Mutex<ViewerCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(ViewerCache {
+            volumes: std::collections::HashMap::new(),
+            doses: std::collections::HashMap::new(),
+            dose_max: std::collections::HashMap::new(),
+            structs: std::collections::HashMap::new(),
+        })
+    })
+}
+
+const VIEWER_CACHE_CAPACITY: usize = 3;
+
+fn cached_ct_volume(ct_dir: &Path) -> Result<drr::CtVolume, String> {
+    let mut cache = viewer_cache().lock().unwrap();
+    if let Some(volume) = cache.volumes.get(ct_dir) {
+        return Ok(volume.clone());
+    }
+    let volume = drr::read_ct_series(ct_dir)
+        .map_err(|error| format!("failed to read CT series {}: {error}", ct_dir.display()))?;
+    if cache.volumes.len() >= VIEWER_CACHE_CAPACITY {
+        cache.volumes.clear();
+    }
+    cache.volumes.insert(ct_dir.to_path_buf(), volume.clone());
+    Ok(volume)
+}
+
+fn cached_dose_grid(path: &Path) -> Result<DoseGrid, String> {
+    let mut cache = viewer_cache().lock().unwrap();
+    if let Some(grid) = cache.doses.get(path) {
+        return Ok(grid.clone());
+    }
+    let grid = dicom_dvh::read_rtdose(path)
+        .map_err(|error| format!("failed to read RTDOSE {}: {error}", path.display()))?;
+    if cache.doses.len() >= VIEWER_CACHE_CAPACITY {
+        cache.doses.clear();
+        cache.dose_max.clear();
+    }
+    let max = grid.values.iter().copied().fold(0.0f32, f32::max) as f64;
+    cache.doses.insert(path.to_path_buf(), grid.clone());
+    cache.dose_max.insert(path.to_path_buf(), max);
+    Ok(grid)
+}
+
+fn cached_dose_max(path: &Path) -> f64 {
+    viewer_cache()
+        .lock()
+        .unwrap()
+        .dose_max
+        .get(path)
+        .copied()
+        .unwrap_or(0.0)
+}
+
+fn cached_rtstruct(path: &Path) -> Result<Vec<Roi>, String> {
+    let mut cache = viewer_cache().lock().unwrap();
+    if let Some(rois) = cache.structs.get(path) {
+        return Ok(rois.clone());
+    }
+    let rois = dicom_dvh::read_rtstruct(path)
+        .map_err(|error| format!("failed to read RTSTRUCT {}: {error}", path.display()))?;
+    if cache.structs.len() >= VIEWER_CACHE_CAPACITY {
+        cache.structs.clear();
+    }
+    cache.structs.insert(path.to_path_buf(), rois.clone());
+    Ok(rois)
 }
 
 /// Clears the per-thread diagnostic log (used by the Node addon before running
@@ -226,30 +307,32 @@ pub fn run_slice(
     window: f64,
     level: f64,
 ) -> ExitCode {
-    let volume = match drr::read_ct_series(&input) {
+    let volume = match cached_ct_volume(&input) {
         Ok(volume) => volume,
         Err(error) => {
-            log_out!("failed to read CT series {}: {error}", input.display());
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
 
-    let dose_grid = match dose {
-        Some(path) => match dicom_dvh::read_rtdose(&path) {
+    let dose_grid = match &dose {
+        Some(path) => match cached_dose_grid(path) {
             Ok(grid) => Some(grid),
             Err(error) => {
-                log_out!("failed to read RTDOSE {}: {error}", path.display());
+                log_out!("{error}");
                 return ExitCode::from(1);
             }
         },
         None => None,
     };
 
+    let max_dose = dose.as_ref().map(|p| cached_dose_max(p)).unwrap_or(0.0);
+
     let rois = match structure {
-        Some(path) => match dicom_dvh::read_rtstruct(&path) {
+        Some(path) => match cached_rtstruct(&path) {
             Ok(rois) => Some(rois),
             Err(error) => {
-                log_out!("failed to read RTSTRUCT {}: {error}", path.display());
+                log_out!("{error}");
                 return ExitCode::from(1);
             }
         },
@@ -264,6 +347,7 @@ pub fn run_slice(
         dose_grid.as_ref(),
         rois.as_deref(),
         &roi_filter,
+        max_dose,
     );
 
     if let Err(error) =
@@ -325,17 +409,17 @@ pub fn run_dvh_from_dicom(
     format: DvhFormat,
     out: Option<PathBuf>,
 ) -> ExitCode {
-    let grid = match dicom_dvh::read_rtdose(&dose) {
+    let grid = match cached_dose_grid(&dose) {
         Ok(grid) => grid,
         Err(error) => {
-            log_out!("failed to read RTDOSE {}: {error}", dose.display());
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
-    let mut rois = match dicom_dvh::read_rtstruct(&structure) {
+    let mut rois = match cached_rtstruct(&structure) {
         Ok(rois) => rois,
         Err(error) => {
-            log_out!("failed to read RTSTRUCT {}: {error}", structure.display());
+            log_out!("{error}");
             return ExitCode::from(1);
         }
     };
@@ -497,10 +581,10 @@ pub fn run_bev(
                 return ExitCode::from(1);
             }
         };
-        let volume = match drr::read_ct_series(&ct_dir) {
+        let volume = match cached_ct_volume(&ct_dir) {
             Ok(volume) => volume,
             Err(error) => {
-                log_out!("failed to read CT series {}: {error}", ct_dir.display());
+                log_out!("{error}");
                 return ExitCode::from(1);
             }
         };
@@ -2769,12 +2853,7 @@ pub fn render_orthogonal(
     let axis = slice_view::MprAxis::parse(axis).ok_or_else(|| format!("unknown axis {axis}"))?;
     clear_log();
 
-    let volume = drr::read_ct_series(ct_dir).map_err(|error| {
-        take_log_or(&format!(
-            "failed to read CT series {}: {error}",
-            ct_dir.display()
-        ))
-    })?;
+    let volume = cached_ct_volume(ct_dir).map_err(|error| take_log_or(&error))?;
 
     let index = index.unwrap_or(match axis {
         slice_view::MprAxis::Axial => (volume.slices / 2) as usize,
@@ -2783,19 +2862,15 @@ pub fn render_orthogonal(
     });
 
     let dose_grid = match dose {
-        Some(path) => Some(
-            dicom_dvh::read_rtdose(path)
-                .map_err(|error| format!("failed to read RTDOSE {}: {error}", path.display()))?,
-        ),
+        Some(path) => Some(cached_dose_grid(path).map_err(|error| take_log_or(&error))?),
         None => None,
     };
     let rois = match structure {
-        Some(path) => Some(
-            dicom_dvh::read_rtstruct(path)
-                .map_err(|error| format!("failed to read RTSTRUCT {}: {error}", path.display()))?,
-        ),
+        Some(path) => Some(cached_rtstruct(path).map_err(|error| take_log_or(&error))?),
         None => None,
     };
+
+    let max_dose = dose.map(cached_dose_max).unwrap_or(0.0);
 
     let rendered = slice_view::render_mpr_slice(
         &volume,
@@ -2806,6 +2881,7 @@ pub fn render_orthogonal(
         dose_grid.as_ref(),
         rois.as_deref(),
         &[],
+        max_dose,
     );
 
     let tmp = web_ui::temp_png_path();
@@ -2849,12 +2925,7 @@ pub fn dvh_from_dicom_json(
 ) -> Result<String, String> {
     clear_log();
 
-    let grid = dicom_dvh::read_rtdose(dose).map_err(|error| {
-        take_log_or(&format!(
-            "failed to read RTDOSE {}: {error}",
-            dose.display()
-        ))
-    })?;
+    let grid = cached_dose_grid(dose).map_err(|error| take_log_or(&error))?;
     let data_max = grid.values.iter().copied().fold(0.0f32, f32::max) as f64;
 
     let max_dose = max_dose
