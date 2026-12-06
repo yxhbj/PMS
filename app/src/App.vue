@@ -519,14 +519,13 @@ onBeforeUnmount(() => {
 <template>
   <a-config-provider :theme="themeConfig">
   <div class="page">
-    <div class="header">
-      <h1>PMS 计划资料转换</h1>
-      <p class="sub">左侧选择数据源 / 任务 / 转换结果，右侧显示对应详情、日志或查看器。</p>
-    </div>
-
     <div class="layout">
       <div class="left" :style="{ flex: '0 0 ' + leftWidth + 'px' }">
         <a-card class="panel left-panel" :bordered="false">
+          <div class="left-header">
+            <h1>PMS 计划资料转换</h1>
+            <p class="sub">左侧选择数据源 / 任务 / 转换结果，右侧显示对应详情、日志或查看器。</p>
+          </div>
           <a-tabs v-model:activeKey="leftTab" size="small" @change="onLeftTabChange">
             <a-tab-pane key="sources" tab="数据源">
               <div class="toolbar">
@@ -656,10 +655,6 @@ onBeforeUnmount(() => {
           />
 
           <template v-else-if="rightPanel.mode === 'source'">
-            <div class="right-title">数据源：{{ rightPanel.source.name }}</div>
-            <div class="detail-source">{{ rightPanel.source.path }}</div>
-            <div v-if="rightPanel.source.output" class="detail-source">输出目录：{{ rightPanel.source.output }}</div>
-            <div class="right-subtitle">患者列表（{{ rightPanel.patients.length }}）</div>
             <a-spin :spinning="rightPanel.patientsLoading">
               <ul v-if="rightPanel.patients.length" class="patient-list">
                 <li v-for="p in rightPanel.patients" :key="p.path">
@@ -672,9 +667,6 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else-if="rightPanel.mode === 'task'">
-            <div class="right-title">转换任务</div>
-            <div class="detail-source">{{ rightPanel.task.source }}</div>
-            <div v-if="rightPanel.task.output" class="detail-source">输出目录：{{ rightPanel.task.output }}</div>
             <div class="queue-summary">
               进度 {{ rightPanel.task.completed + rightPanel.task.failed }}/{{ rightPanel.task.total }}
               <span v-if="rightPanel.task.failed"> · 失败 {{ rightPanel.task.failed }}</span>
@@ -684,8 +676,7 @@ onBeforeUnmount(() => {
               size="small"
               :status="rightPanel.task.failed ? 'exception' : undefined"
             />
-            <div class="right-subtitle">患者明细（{{ (rightPanel.task.items || []).length }}）</div>
-            <ul v-if="rightPanel.task.items && rightPanel.task.items.length" class="patient-list">
+            <ul v-if="rightPanel.task.items && rightPanel.task.items.length" class="patient-list" style="margin-top: 0.75rem">
               <li v-for="item in rightPanel.task.items" :key="item.id">
                 <div class="patient-line">
                   <span class="patient-name">{{ item.name }}</span>
@@ -698,8 +689,6 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
-            <div class="right-title">结果查看</div>
-            <div class="detail-source" v-if="viewer.task">{{ viewer.task.source }}</div>
             <a-tabs v-model:activeKey="viewer.tab" @change="onViewerTab">
               <a-tab-pane key="ct" tab="CT / 剂量 / 轮廓" />
               <a-tab-pane key="dvh" tab="DVH" />
@@ -794,10 +783,10 @@ body {
   color: #e6edf3;
   font-family: "Segoe UI", system-ui, sans-serif;
 }
-.page { height: 100%; padding: 1.5rem; box-sizing: border-box; display: flex; flex-direction: column; }
-.header { flex: none; }
-.header h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
-.header .sub { margin: 0 0 1rem; color: #8b949e; font-size: 0.9rem; }
+.page { height: 100%; padding: 0 1rem 1rem; box-sizing: border-box; display: flex; flex-direction: column; }
+.left-header { flex: none; padding: 0.1rem 0 0.7rem; border-bottom: 1px solid #21262d; margin-bottom: 0.7rem; }
+.left-header h1 { font-size: 1.15rem; margin: 0 0 0.2rem; }
+.left-header .sub { margin: 0; color: #8b949e; font-size: 0.8rem; line-height: 1.35; }
 .layout { flex: 1; min-height: 0; display: flex; align-items: stretch; }
 .left { min-width: 0; display: flex; }
 .divider { flex: none; width: 10px; cursor: col-resize; position: relative; margin: 0 4px; }
@@ -820,8 +809,6 @@ body {
 .right { flex: 1; min-width: 0; display: flex; }
 .right-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .right-panel .ant-card-body { flex: 1; min-height: 0; overflow: auto; }
-.right-title { font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; }
-.right-subtitle { margin: 1rem 0 0.5rem; font-weight: 600; color: #e6edf3; }
 .right-empty { padding: 4rem 0; }
 .clickable-row { cursor: pointer; }
 .selected-row > td { background: #1f6feb33 !important; }
@@ -864,7 +851,6 @@ body {
   overflow: auto;
   margin: 0.5rem 0 0;
 }
-.detail-source { color: #8b949e; font-size: 0.82rem; margin-bottom: 0.5rem; word-break: break-all; }
 .files-title { font-weight: 600; margin: 1rem 0 0.5rem; }
 .files { margin: 0; padding-left: 1.25rem; font-size: 0.8rem; }
 .files li { word-break: break-all; }
