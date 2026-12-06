@@ -24,17 +24,23 @@ const statusMeta = {
 
 const tasks = ref([])
 
+const leftTab = ref('sources')
+
 const sources = ref([])
 const sourceFormVisible = ref(false)
 const sourceForm = reactive({ name: '', tps: 'pinnacle', path: '', data: '', output: '' })
 
 const results = ref([])
 
-const detailVisible = ref(false)
-const detail = reactive({ id: '', source: '', data: '', log: '', files: [] })
+const rightPanel = reactive({
+  mode: 'empty', // empty | source | task | viewer
+  source: null,
+  patients: [],
+  patientsLoading: false,
+  task: null
+})
 
 const viewer = reactive({
-  visible: false,
   tab: 'ct',
   task: null,
   inputs: null,
@@ -50,24 +56,22 @@ const viewer = reactive({
 
 const columns = [
   { title: '数据源', dataIndex: 'source', key: 'source', ellipsis: true },
-  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 110 },
-  { title: '状态', key: 'status', width: 100 },
-  { title: '操作', key: 'action', width: 160 }
+  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 90 },
+  { title: '状态', key: 'status', width: 90 },
+  { title: '操作', key: 'action', width: 120 }
 ]
 
 const sourceColumns = [
-  { title: '名称', dataIndex: 'name', key: 'name', width: 150 },
-  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 100 },
+  { title: '名称', dataIndex: 'name', key: 'name', width: 140 },
+  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 90 },
   { title: '路径', dataIndex: 'path', key: 'path', ellipsis: true },
-  { title: '输出目录', dataIndex: 'output', key: 'output', ellipsis: true },
-  { title: '操作', key: 'action', width: 130 }
+  { title: '操作', key: 'action', width: 110 }
 ]
 
 const resultColumns = [
-  { title: '结果', key: 'name', width: 150 },
-  { title: 'TPS', key: 'tps', width: 110 },
-  { title: '来源', key: 'source', ellipsis: true },
-  { title: '操作', key: 'action', width: 90 }
+  { title: '结果', key: 'name', ellipsis: true },
+  { title: 'TPS', key: 'tps', width: 90 },
+  { title: '操作', key: 'action', width: 80 }
 ]
 
 async function api (name, args = {}) {
@@ -90,8 +94,10 @@ function statusOf (task) {
 
 async function refreshTasks () {
   tasks.value = await api('list-tasks')
-  const active = tasks.value.find((task) => task.id === detail.id)
-  if (active) detail.log = active.log
+  if (rightPanel.mode === 'task' && rightPanel.task) {
+    const active = tasks.value.find((task) => task.id === rightPanel.task.id)
+    if (active) rightPanel.task = active
+  }
 }
 
 function deriveOutput (p) {
@@ -178,16 +184,36 @@ async function removeTask (task) {
   await refreshTasks()
 }
 
-function openDetail (task) {
-  detail.id = task.id
-  detail.source = task.source
-  detail.data = task.data
-  detail.log = task.log
-  detail.files = task.files
-  detailVisible.value = true
+function selectSource (source) {
+  rightPanel.mode = 'source'
+  rightPanel.source = source
+  rightPanel.patients = []
+  loadPatients(source)
+}
+
+async function loadPatients (source) {
+  rightPanel.patientsLoading = true
+  try {
+    const list = await api('list-source-patients', {
+      tps: source.tps,
+      source: source.path,
+      data: source.data || ''
+    })
+    rightPanel.patients = Array.isArray(list) ? list : []
+  } catch {
+    rightPanel.patients = []
+  } finally {
+    rightPanel.patientsLoading = false
+  }
+}
+
+function selectTask (task) {
+  rightPanel.mode = 'task'
+  rightPanel.task = task
 }
 
 async function openViewer (task) {
+  rightPanel.mode = 'viewer'
   viewer.task = task
   viewer.tab = 'ct'
   viewer.inputs = null
@@ -197,13 +223,13 @@ async function openViewer (task) {
   viewer.sliceUrl = null
   viewer.sliceIndex = 0
   viewer.error = ''
-  viewer.visible = true
   viewer.inputs = await api('viewer-inputs', { output: task.output })
   loadViewerTab()
 }
 
 async function openResultViewer (row) {
   const result = row.result
+  rightPanel.mode = 'viewer'
   viewer.task = { source: result.path }
   viewer.tab = 'ct'
   viewer.inputs = {
@@ -219,7 +245,6 @@ async function openResultViewer (row) {
   viewer.sliceUrl = null
   viewer.sliceIndex = 0
   viewer.error = ''
-  viewer.visible = true
   loadViewerTab()
 }
 
@@ -347,111 +372,204 @@ onBeforeUnmount(() => {
   <div class="page">
     <div class="header">
       <h1>PMS 计划资料转换</h1>
-      <p class="sub">先定义数据源，点击「转换」即可一键入队；完成后可在下方浏览每个患者的转换结果。</p>
+      <p class="sub">左侧选择数据源 / 任务 / 转换结果，右侧显示对应详情、日志或查看器。</p>
     </div>
 
-    <a-card class="panel" :bordered="false" title="数据源">
-      <div class="toolbar">
-        <a-button type="primary" ghost @click="openSourceForm">
-          <template #icon><PlusOutlined /></template>
-          添加数据源
-        </a-button>
+    <div class="layout">
+      <div class="left">
+        <a-card class="panel left-panel" :bordered="false">
+          <a-tabs v-model:activeKey="leftTab" size="small">
+            <a-tab-pane key="sources" tab="数据源">
+              <div class="toolbar">
+                <a-button type="primary" ghost @click="openSourceForm">
+                  <template #icon><PlusOutlined /></template>
+                  添加数据源
+                </a-button>
+              </div>
+              <a-table
+                :columns="sourceColumns"
+                :data-source="sources"
+                row-key="id"
+                :pagination="false"
+                size="small"
+                :custom-row="(record) => ({ onClick: () => selectSource(record) })"
+                :row-class-name="() => 'clickable-row'"
+              >
+                <template #bodyCell="{ column, record }">
+                  <template v-if="column.key === 'tps'">{{ tpsLabel(record.tps) }}</template>
+                  <template v-else-if="column.key === 'action'">
+                    <a-space>
+                      <a-button size="small" type="link" @click.stop="convertSource(record)">转换</a-button>
+                      <a-button size="small" type="text" danger @click.stop="removeSource(record)">
+                        <template #icon><DeleteOutlined /></template>
+                      </a-button>
+                    </a-space>
+                  </template>
+                </template>
+              </a-table>
+              <a-empty v-if="!sources.length" description="暂无数据源，可保存常用文件夹/归档后一键转换" />
+            </a-tab-pane>
+
+            <a-tab-pane key="tasks" tab="任务队列">
+              <a-table
+                :columns="columns"
+                :data-source="tasks"
+                row-key="id"
+                :pagination="false"
+                size="small"
+                :custom-row="(record) => ({ onClick: () => selectTask(record) })"
+                :row-class-name="() => 'clickable-row'"
+              >
+                <template #bodyCell="{ column, record }">
+                  <template v-if="column.key === 'tps'">{{ tpsLabel(record.tps) }}</template>
+                  <template v-else-if="column.key === 'status'">
+                    <a-tag :color="statusOf(record).color">{{ statusOf(record).label }}</a-tag>
+                  </template>
+                  <template v-else-if="column.key === 'action'">
+                    <a-space>
+                      <a-tooltip title="查看 CT / DVH / BEV">
+                        <a-button
+                          size="small"
+                          type="text"
+                          :disabled="record.status !== 'success'"
+                          @click.stop="openViewer(record)"
+                        >
+                          <template #icon><PictureOutlined /></template>
+                        </a-button>
+                      </a-tooltip>
+                      <a-tooltip title="查看日志">
+                        <a-button size="small" type="text" @click.stop="selectTask(record)">
+                          <template #icon><EyeOutlined /></template>
+                        </a-button>
+                      </a-tooltip>
+                      <a-tooltip title="删除">
+                        <a-button
+                          size="small"
+                          type="text"
+                          danger
+                          :disabled="record.status === 'running'"
+                          @click.stop="removeTask(record)"
+                        >
+                          <template #icon><DeleteOutlined /></template>
+                        </a-button>
+                      </a-tooltip>
+                    </a-space>
+                  </template>
+                </template>
+              </a-table>
+              <a-empty v-if="!tasks.length" description="暂无任务，点击数据源的「转换」开始" />
+            </a-tab-pane>
+
+            <a-tab-pane key="results" tab="转换结果">
+              <a-table
+                :columns="resultColumns"
+                :data-source="resultRows"
+                :row-key="(row) => row.result.path"
+                :pagination="false"
+                size="small"
+                :custom-row="(record) => ({ onClick: () => openResultViewer(record) })"
+                :row-class-name="() => 'clickable-row'"
+              >
+                <template #bodyCell="{ column, record }">
+                  <template v-if="column.key === 'name'">{{ record.result.name }}</template>
+                  <template v-else-if="column.key === 'tps'">{{ tpsLabel(record.task.tps) }}</template>
+                  <template v-else-if="column.key === 'action'">
+                    <a-button size="small" type="link" @click.stop="openResultViewer(record)">
+                      <template #icon><PictureOutlined /></template>
+                      查看
+                    </a-button>
+                  </template>
+                </template>
+              </a-table>
+              <a-empty v-if="!resultRows.length" description="暂无转换结果，转换成功后在此浏览" />
+            </a-tab-pane>
+          </a-tabs>
+        </a-card>
       </div>
-      <a-table
-        :columns="sourceColumns"
-        :data-source="sources"
-        row-key="id"
-        :pagination="false"
-        size="small"
-        :scroll="{ x: 720 }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'tps'">{{ tpsLabel(record.tps) }}</template>
-          <template v-else-if="column.key === 'action'">
-            <a-space>
-              <a-button size="small" type="link" @click="convertSource(record)">转换</a-button>
-              <a-button size="small" type="text" danger @click="removeSource(record)">
-                <template #icon><DeleteOutlined /></template>
-              </a-button>
-            </a-space>
-          </template>
-        </template>
-      </a-table>
-      <a-empty v-if="!sources.length" description="暂无数据源，可保存常用文件夹/归档后一键转换" />
-    </a-card>
 
-    <a-card class="panel" :bordered="false" title="转换任务队列">
-      <a-table
-        :columns="columns"
-        :data-source="tasks"
-        row-key="id"
-        :pagination="false"
-        size="small"
-        :scroll="{ x: 720 }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'tps'">{{ tpsLabel(record.tps) }}</template>
-          <template v-else-if="column.key === 'status'">
-            <a-tag :color="statusOf(record).color">{{ statusOf(record).label }}</a-tag>
-          </template>
-          <template v-else-if="column.key === 'action'">
-            <a-space>
-              <a-tooltip title="查看 CT / DVH / DRR / BEV">
-                <a-button
-                  size="small"
-                  type="text"
-                  :disabled="record.status !== 'success'"
-                  @click="openViewer(record)"
-                >
-                  <template #icon><PictureOutlined /></template>
-                </a-button>
-              </a-tooltip>
-              <a-tooltip title="查看日志">
-                <a-button size="small" type="text" @click="openDetail(record)">
-                  <template #icon><EyeOutlined /></template>
-                </a-button>
-              </a-tooltip>
-              <a-tooltip title="删除">
-                <a-button
-                  size="small"
-                  type="text"
-                  danger
-                  :disabled="record.status === 'running'"
-                  @click="removeTask(record)"
-                >
-                  <template #icon><DeleteOutlined /></template>
-                </a-button>
-              </a-tooltip>
-            </a-space>
-          </template>
-        </template>
-      </a-table>
-      <a-empty v-if="!tasks.length" description="暂无任务，点击数据源的「转换」开始" />
-    </a-card>
+      <div class="right">
+        <a-card class="panel right-panel" :bordered="false">
+          <a-empty
+            v-if="rightPanel.mode === 'empty'"
+            class="right-empty"
+            description="在左侧选择数据源、任务或转换结果，详情将显示在这里"
+          />
 
-    <a-card class="panel" :bordered="false" title="转换结果">
-      <a-table
-        :columns="resultColumns"
-        :data-source="resultRows"
-        :row-key="(row) => row.result.path"
-        :pagination="false"
-        size="small"
-        :scroll="{ x: 820 }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'name'">{{ record.result.name }}</template>
-          <template v-else-if="column.key === 'tps'">{{ tpsLabel(record.task.tps) }}</template>
-          <template v-else-if="column.key === 'source'">{{ record.task.source }}</template>
-          <template v-else-if="column.key === 'action'">
-            <a-button size="small" type="link" @click="openResultViewer(record)">
-              <template #icon><PictureOutlined /></template>
-              查看
-            </a-button>
+          <template v-else-if="rightPanel.mode === 'source'">
+            <div class="right-title">数据源：{{ rightPanel.source.name }}</div>
+            <div class="detail-source">{{ rightPanel.source.path }}</div>
+            <div v-if="rightPanel.source.output" class="detail-source">输出目录：{{ rightPanel.source.output }}</div>
+            <div class="right-subtitle">患者列表（{{ rightPanel.patients.length }}）</div>
+            <a-spin :spinning="rightPanel.patientsLoading">
+              <ul v-if="rightPanel.patients.length" class="patient-list">
+                <li v-for="p in rightPanel.patients" :key="p.path">
+                  <span class="patient-name">{{ p.name }}</span>
+                  <span class="patient-path">{{ p.path }}</span>
+                </li>
+              </ul>
+              <a-empty v-else-if="!rightPanel.patientsLoading" description="未找到患者 / 备份文件" />
+            </a-spin>
           </template>
-        </template>
-      </a-table>
-      <a-empty v-if="!resultRows.length" description="暂无转换结果，转换成功后在此浏览" />
-    </a-card>
+
+          <template v-else-if="rightPanel.mode === 'task'">
+            <div class="right-title">任务日志</div>
+            <div class="detail-source">{{ rightPanel.task.source }}</div>
+            <div v-if="rightPanel.task.data" class="detail-source">数据路径：{{ rightPanel.task.data }}</div>
+            <pre class="log">{{ rightPanel.task.log || '(无输出)' }}</pre>
+            <template v-if="rightPanel.task.files && rightPanel.task.files.length">
+              <div class="files-title">输出文件（{{ rightPanel.task.files.length }}）</div>
+              <ul class="files">
+                <li v-for="file in rightPanel.task.files" :key="file">{{ file }}</li>
+              </ul>
+            </template>
+          </template>
+
+          <template v-else>
+            <div class="right-title">结果查看</div>
+            <div class="detail-source" v-if="viewer.task">{{ viewer.task.source }}</div>
+            <a-tabs v-model:activeKey="viewer.tab" @change="onViewerTab">
+              <a-tab-pane key="ct" tab="CT / 剂量 / 轮廓" />
+              <a-tab-pane key="dvh" tab="DVH" />
+              <a-tab-pane key="bev" tab="BEV" />
+            </a-tabs>
+            <a-spin :spinning="viewer.loading">
+              <div class="viewer-body">
+                <a-alert v-if="viewer.error" type="error" show-icon :message="viewer.error" />
+                <template v-else-if="viewer.tab === 'ct'">
+                  <div class="drr-toolbar">
+                    <span>层面</span>
+                    <a-slider
+                      v-model:value="viewer.sliceIndex"
+                      :min="0"
+                      :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
+                      style="width: 260px"
+                      @change="loadViewerTab"
+                    />
+                    <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
+                  </div>
+                  <img v-if="viewer.sliceUrl" :src="viewer.sliceUrl" class="drr-img" />
+                  <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
+                </template>
+                <template v-else-if="viewer.tab === 'dvh'">
+                  <div v-html="dvhSvg" v-if="dvhSvg" />
+                  <a-empty v-else-if="!viewer.loading" description="暂无 DVH 数据" />
+                </template>
+                <template v-else>
+                  <div class="drr-toolbar">
+                    <span>射束号</span>
+                    <a-input-number v-model:value="viewer.beam" :min="1" style="width: 110px" />
+                    <a-button size="small" @click="loadViewerTab">重新生成</a-button>
+                  </div>
+                  <img v-if="viewer.bevUrl" :src="viewer.bevUrl" class="drr-img" />
+                  <div v-html="bevSvg" v-else-if="bevSvg" />
+                  <a-empty v-else-if="!viewer.loading" description="暂无 BEV 数据" />
+                </template>
+              </div>
+            </a-spin>
+          </template>
+        </a-card>
+      </div>
+    </div>
 
     <a-modal
       v-model:open="sourceFormVisible"
@@ -490,76 +608,49 @@ onBeforeUnmount(() => {
         </a-form-item>
       </a-form>
     </a-modal>
-
-    <a-drawer v-model:open="detailVisible" title="任务日志" placement="right" :width="520">
-      <div class="detail-source">{{ detail.source }}</div>
-      <div v-if="detail.data" class="detail-source">数据路径：{{ detail.data }}</div>
-      <pre class="log">{{ detail.log || '(无输出)' }}</pre>
-      <template v-if="detail.files && detail.files.length">
-        <div class="files-title">输出文件（{{ detail.files.length }}）</div>
-        <ul class="files">
-          <li v-for="file in detail.files" :key="file">{{ file }}</li>
-        </ul>
-      </template>
-    </a-drawer>
-
-    <a-drawer v-model:open="viewer.visible" title="结果查看" placement="right" :width="820">
-      <div class="detail-source" v-if="viewer.task">{{ viewer.task.source }}</div>
-      <a-tabs v-model:activeKey="viewer.tab" @change="onViewerTab">
-        <a-tab-pane key="ct" tab="CT / 剂量 / 轮廓" />
-        <a-tab-pane key="dvh" tab="DVH" />
-        <a-tab-pane key="bev" tab="BEV" />
-      </a-tabs>
-      <a-spin :spinning="viewer.loading">
-        <div class="viewer-body">
-          <a-alert v-if="viewer.error" type="error" show-icon :message="viewer.error" />
-          <template v-else-if="viewer.tab === 'ct'">
-            <div class="drr-toolbar">
-              <span>层面</span>
-              <a-slider
-                v-model:value="viewer.sliceIndex"
-                :min="0"
-                :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
-                style="width: 260px"
-                @change="loadViewerTab"
-              />
-              <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
-            </div>
-            <img v-if="viewer.sliceUrl" :src="viewer.sliceUrl" class="drr-img" />
-            <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
-          </template>
-          <template v-else-if="viewer.tab === 'dvh'">
-            <div v-html="dvhSvg" v-if="dvhSvg" />
-            <a-empty v-else-if="!viewer.loading" description="暂无 DVH 数据" />
-          </template>
-          <template v-else>
-            <div class="drr-toolbar">
-              <span>射束号</span>
-              <a-input-number v-model:value="viewer.beam" :min="1" style="width: 110px" />
-              <a-button size="small" @click="loadViewerTab">重新生成</a-button>
-            </div>
-            <img v-if="viewer.bevUrl" :src="viewer.bevUrl" class="drr-img" />
-            <div v-html="bevSvg" v-else-if="bevSvg" />
-            <a-empty v-else-if="!viewer.loading" description="暂无 BEV 数据" />
-          </template>
-        </div>
-      </a-spin>
-    </a-drawer>
   </div>
   </a-config-provider>
 </template>
 
 <style>
 :root { color-scheme: dark; }
+html, body, #app { height: 100%; }
 body {
   margin: 0;
   background: #0f1419;
   color: #e6edf3;
   font-family: "Segoe UI", system-ui, sans-serif;
 }
-.page { padding: 1.5rem; }
+.page { height: 100%; padding: 1.5rem; box-sizing: border-box; display: flex; flex-direction: column; }
+.header { flex: none; }
 .header h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
-.header .sub { margin: 0 0 1.25rem; color: #8b949e; font-size: 0.9rem; }
+.header .sub { margin: 0 0 1rem; color: #8b949e; font-size: 0.9rem; }
+.layout { flex: 1; min-height: 0; display: flex; gap: 1rem; align-items: stretch; }
+.left { flex: 0 0 480px; max-width: 480px; min-width: 0; display: flex; }
+.left-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.left-panel .ant-card-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.left-panel .ant-tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.left-panel .ant-tabs-content-holder { flex: 1; min-height: 0; overflow: auto; }
+.right { flex: 1; min-width: 0; display: flex; }
+.right-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.right-panel .ant-card-body { flex: 1; min-height: 0; overflow: auto; }
+.right-title { font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; }
+.right-subtitle { margin: 1rem 0 0.5rem; font-weight: 600; color: #e6edf3; }
+.right-empty { padding: 4rem 0; }
+.clickable-row { cursor: pointer; }
+.patient-list { margin: 0; padding: 0; list-style: none; }
+.patient-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  background: #0d1117;
+  border: 1px solid #21262d;
+  margin-bottom: 0.4rem;
+}
+.patient-name { font-weight: 600; font-size: 0.9rem; }
+.patient-path { color: #8b949e; font-size: 0.78rem; word-break: break-all; }
 .panel {
   background: #161b22 !important;
   border: 1px solid #30363d !important;
@@ -577,7 +668,7 @@ body {
   white-space: pre-wrap;
   word-break: break-all;
   font-size: 0.8rem;
-  max-height: 420px;
+  max-height: 480px;
   overflow: auto;
   margin: 0.5rem 0 0;
 }

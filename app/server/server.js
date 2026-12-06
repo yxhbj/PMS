@@ -225,6 +225,14 @@ async function handleApi (req, res, url) {
     return json(res, sources)
   }
 
+  if (url === '/api/list-source-patients') {
+    try {
+      return json(res, JSON.parse(addon.listSourcePatients(value.tps || 'pinnacle', value.source || '', value.data || null)))
+    } catch (error) {
+      return json(res, { error: String(error) }, 500)
+    }
+  }
+
   if (url === '/api/list-results') {
     const results = []
     for (const task of tasks.values()) {

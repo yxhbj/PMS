@@ -104,6 +104,12 @@ pub fn list_result_sets(output: String) -> String {
     cli::list_result_sets(Path::new(&output)).to_string()
 }
 
+/// Enumerates the patients (or backup files) under a TPS source (JSON array).
+#[napi]
+pub fn list_source_patients(tps: String, source: String, data: Option<String>) -> String {
+    cli::list_source_patients(&tps, Path::new(&source), data.as_deref().map(Path::new)).to_string()
+}
+
 /// Renders one CT slice (with optional dose colorwash and contour overlay).
 #[napi]
 pub fn render_slice(

@@ -2247,6 +2247,131 @@ pub fn list_result_sets(output: &Path) -> serde_json::Value {
     serde_json::Value::Array(results)
 }
 
+/// Enumerates the patients (or backup files) available under a TPS source, so
+/// the UI can show a patient list for a selected data source.
+///
+/// Pinnacle reuses the same discovery as conversion (institution/`Mount`
+/// roots). RayStation searches recursively for `.rsbak` backups. Other TPS
+/// sources fall back to a shallow directory listing (or the source itself).
+pub fn list_source_patients(tps: &str, source: &Path, data: Option<&Path>) -> serde_json::Value {
+    fn entry(name: &str, path: &Path, kind: &str) -> serde_json::Value {
+        serde_json::json!({ "name": name, "path": path.display().to_string(), "type": kind })
+    }
+
+    fn file_stem(path: &Path) -> String {
+        path.file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("source")
+            .to_string()
+    }
+
+    fn shallow_dirs(root: &Path) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default();
+        dirs.sort();
+        dirs
+    }
+
+    let mut results: Vec<serde_json::Value> = Vec::new();
+
+    match tps {
+        "pinnacle" => {
+            if source.is_file() {
+                results.push(entry(&file_stem(source), source, "archive"));
+            } else if is_pinnacle_patient_dir(source) {
+                results.push(entry(
+                    source
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("patient"),
+                    source,
+                    "patient",
+                ));
+            } else {
+                for patient in discover_pinnacle_patients(source) {
+                    let name = patient
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("patient");
+                    results.push(entry(name, &patient, "patient"));
+                }
+            }
+        }
+        "raystation" => {
+            fn walk(dir: &Path, results: &mut Vec<PathBuf>) {
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for child in entries.flatten().map(|entry| entry.path()) {
+                        if child.is_dir() {
+                            walk(&child, results);
+                        } else if child
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("rsbak"))
+                        {
+                            results.push(child);
+                        }
+                    }
+                }
+            }
+            let mut backups: Vec<PathBuf> = Vec::new();
+            if source.is_file() {
+                backups.push(source.to_path_buf());
+            } else {
+                walk(source, &mut backups);
+            }
+            backups.sort();
+            if backups.is_empty() {
+                for dir in shallow_dirs(source) {
+                    let name = dir
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("patient");
+                    results.push(entry(name, &dir, "patient"));
+                }
+            } else {
+                for backup in backups {
+                    results.push(entry(&file_stem(&backup), &backup, "archive"));
+                }
+            }
+        }
+        _ => {
+            if source.is_file() {
+                results.push(entry(&file_stem(source), source, "archive"));
+            } else {
+                let dirs = shallow_dirs(source);
+                if dirs.is_empty() {
+                    results.push(entry(
+                        source
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("source"),
+                        source,
+                        "patient",
+                    ));
+                } else {
+                    for dir in dirs {
+                        let name = dir
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("patient");
+                        results.push(entry(name, &dir, "patient"));
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = data;
+    serde_json::Value::Array(results)
+}
+
 /// Renders one CT slice (with optional dose colorwash and contour overlay).
 pub fn render_slice(
     ct_dir: &Path,
