@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { message, theme } from 'ant-design-vue'
+import { message, notification, theme } from 'ant-design-vue'
 import { PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
 
 const themeConfig = { algorithm: theme.darkAlgorithm }
@@ -96,8 +96,48 @@ function statusOf (task) {
   return statusMeta[task.status] || { label: task.status, color: 'default' }
 }
 
+function shortName (p) {
+  const parts = String(p || '').split(/[\\/]/)
+  return parts[parts.length - 1] || p
+}
+
+const prevStatus = ref({})
+
+const queueSummary = computed(() => {
+  const list = tasks.value
+  const total = list.length
+  const done = list.filter((t) => t.status === 'success').length
+  const failed = list.filter((t) => t.status === 'error').length
+  const running = list.filter((t) => t.status === 'running').length
+  const queued = list.filter((t) => t.status === 'queued').length
+  const percent = total ? Math.round((done / total) * 100) : 0
+  return { total, done, failed, running, queued, percent }
+})
+
 async function refreshTasks () {
-  tasks.value = await api('list-tasks')
+  const list = await api('list-tasks')
+  const before = prevStatus.value
+  const after = {}
+  for (const task of list) {
+    after[task.id] = task.status
+    const old = before[task.id]
+    if (old && old !== task.status) {
+      if (task.status === 'success') {
+        notification.success({
+          message: '转换成功',
+          description: shortName(task.source)
+        })
+      } else if (task.status === 'error') {
+        notification.error({
+          message: '转换失败',
+          description: `${shortName(task.source)}\n${task.log || ''}`,
+          duration: 0
+        })
+      }
+    }
+  }
+  prevStatus.value = after
+  tasks.value = list
   if (rightPanel.mode === 'task' && rightPanel.task) {
     const active = tasks.value.find((task) => task.id === rightPanel.task.id)
     if (active) {
@@ -120,7 +160,7 @@ function deriveOutput (p) {
 
 async function convertSource (source) {
   const output = (source.output || '').trim() || deriveOutput(source.path)
-  await api('add-task', {
+  const result = await api('add-task', {
     source: source.path,
     output,
     tps: source.tps,
@@ -128,7 +168,10 @@ async function convertSource (source) {
     data: source.data || ''
   })
   await refreshTasks()
-  message.success(`已加入转换队列：${output}`)
+  const count = (result.ids || []).length || 1
+  leftTab.value = 'tasks'
+  onLeftTabChange('tasks')
+  message.success(`已加入 ${count} 个转换任务到队列`)
 }
 
 async function pickSourceNative (target, kind) {
@@ -449,6 +492,12 @@ onBeforeUnmount(() => {
             </a-tab-pane>
 
             <a-tab-pane key="tasks" tab="任务队列">
+              <template v-if="queueSummary.total">
+                <div class="queue-summary">
+                  共 {{ queueSummary.total }} · 成功 {{ queueSummary.done }} · 失败 {{ queueSummary.failed }} · 转换中 {{ queueSummary.running }} · 排队 {{ queueSummary.queued }}
+                </div>
+                <a-progress :percent="queueSummary.percent" size="small" :status="queueSummary.failed ? 'exception' : undefined" />
+              </template>
               <a-table
                 :columns="columns"
                 :data-source="tasks"
@@ -666,6 +715,7 @@ body {
 .right-subtitle { margin: 1rem 0 0.5rem; font-weight: 600; color: #e6edf3; }
 .right-empty { padding: 4rem 0; }
 .clickable-row { cursor: pointer; }
+.queue-summary { color: #8b949e; font-size: 0.82rem; margin-bottom: 0.4rem; }
 .patient-list { margin: 0; padding: 0; list-style: none; }
 .patient-list li {
   display: flex;

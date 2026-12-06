@@ -48,9 +48,9 @@ db.exec(`
     finished_at TEXT
   );
 `)
-// Workers do not survive a restart: tasks left in 'running' state are stale.
-db.prepare("UPDATE tasks SET status = 'error', log = 'service restarted during conversion', finished_at = ? WHERE status = 'running'")
-  .run(new Date().toISOString())
+// Workers do not survive a restart: re-enqueue any task that was left in
+// 'running' state so the queue resumes where it left off.
+db.prepare("UPDATE tasks SET status = 'queued', log = '等待重新执行（服务曾重启）' WHERE status = 'running'").run()
 
 // One-time migration from the previous JSON store (sources.json) to SQLite.
 const LEGACY_SOURCES_FILE = path.join(__dirname, 'sources.json')
@@ -141,6 +141,24 @@ function deleteTask (id) {
   db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
 }
 
+// ---- conversion queue ----
+// Conversions run with bounded parallelism (a few worker threads at a time).
+// Queued tasks persist in SQLite, so after a service restart any task left in
+// 'running' is re-enqueued and the queue resumes; completed patients stay done.
+const MAX_CONCURRENCY = Math.max(1, Number(process.env.PMS_CONCURRENCY) || 2)
+const activeWorkers = new Set()
+
+function pumpQueue () {
+  while (activeWorkers.size < MAX_CONCURRENCY) {
+    const next = db.prepare("SELECT * FROM tasks WHERE status = 'queued' ORDER BY rowid LIMIT 1").get()
+    if (!next) break
+    const task = rowToTask(next)
+    activeWorkers.add(task.id)
+    setTask(task.id, { status: 'running', log: '', files: '[]' })
+    startConversion(task)
+  }
+}
+
 function readBody (req) {
   return new Promise((resolve) => {
     let body = ''
@@ -190,29 +208,35 @@ function serveStatic (req, res) {
   fs.createReadStream(file).pipe(res)
 }
 
-function startConversion (taskId, tps, source, data, planId, output) {
+function startConversion (task) {
+  const { id, tps, source, data, planId, output } = task
   const worker = new Worker(path.join(__dirname, 'convert-worker.js'), {
-    workerData: { taskId, tps, source, data: data || null, planId: planId || null, output }
+    workerData: { taskId: id, tps, source, data: data || null, planId: planId || null, output }
   })
-  const finish = (fields) => {
-    setTask(taskId, { ...fields, finished_at: new Date().toISOString() })
+  let settled = false
+  const settle = (fields) => {
+    if (settled) return
+    settled = true
+    setTask(id, { ...fields, finished_at: new Date().toISOString() })
     worker.terminate()
+    activeWorkers.delete(id)
+    pumpQueue()
   }
   worker.on('message', (result) => {
     if (result.ok) {
-      finish({ status: 'success', log: `converted to ${output}`, files: JSON.stringify(result.files || []) })
+      settle({ status: 'success', log: `converted to ${output}`, files: JSON.stringify(result.files || []) })
     } else {
-      finish({ status: 'error', log: result.error || 'conversion failed', files: JSON.stringify(result.files || []) })
+      settle({ status: 'error', log: result.error || 'conversion failed', files: JSON.stringify(result.files || []) })
     }
   })
   worker.on('error', (error) => {
-    setTask(taskId, { status: 'error', log: String(error), finished_at: new Date().toISOString() })
+    settle({ status: 'error', log: String(error) })
   })
   worker.on('exit', (code) => {
-    if (code !== 0) {
-      const task = getTask(taskId)
-      if (task && task.status === 'running') {
-        setTask(taskId, { status: 'error', log: `conversion worker exited with code ${code}`, finished_at: new Date().toISOString() })
+    if (code !== 0 && !settled) {
+      const current = getTask(id)
+      if (current && current.status === 'running') {
+        settle({ status: 'error', log: `conversion worker exited with code ${code}` })
       }
     }
   })
@@ -229,20 +253,53 @@ async function handleApi (req, res, url) {
     const output = (value.output || '').trim()
     if (!source) return json(res, { error: 'missing source' }, 400)
     if (!output) return json(res, { error: 'missing output' }, 400)
-    const task = {
-      id: newId(),
-      source,
-      data: value.data || '',
-      output,
-      tps,
-      planId: value.planId || '',
-      status: 'running',
-      log: '',
-      files: []
+
+    // Expand a Pinnacle folder source into one queued task per patient/archive
+    // so the queue is granular and can resume per patient after interruption.
+    let units = []
+    if (tps === 'pinnacle') {
+      try {
+        const parsed = JSON.parse(addon.listSourcePatients('pinnacle', source, null))
+        if (Array.isArray(parsed)) units = parsed
+      } catch { /* fall back to a single task */ }
     }
-    insertTask(task)
-    startConversion(task.id, tps, source, value.data || '', value.planId || '', output)
-    return json(res, { id: task.id })
+
+    const ids = []
+    if (units.length) {
+      const multi = units.length > 1
+      for (const unit of units) {
+        const name = unit.name || 'source'
+        const task = {
+          id: newId(),
+          source: unit.path || source,
+          data: value.data || '',
+          output: multi ? path.join(output, name) : output,
+          tps,
+          planId: value.planId || '',
+          status: 'queued',
+          log: '',
+          files: []
+        }
+        insertTask(task)
+        ids.push(task.id)
+      }
+    } else {
+      const task = {
+        id: newId(),
+        source,
+        data: value.data || '',
+        output,
+        tps,
+        planId: value.planId || '',
+        status: 'queued',
+        log: '',
+        files: []
+      }
+      insertTask(task)
+      ids.push(task.id)
+    }
+    pumpQueue()
+    return json(res, { ids })
   }
 
   if (url === '/api/list-tasks') {
@@ -359,3 +416,6 @@ const port = Number(process.env.PORT || 8079)
 server.listen(port, '127.0.0.1', () => {
   console.log(`PMS Node service: http://127.0.0.1:${port}`)
 })
+
+// Resume any queued tasks left over from a previous run.
+pumpQueue()

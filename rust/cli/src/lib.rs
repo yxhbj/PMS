@@ -2045,10 +2045,10 @@ fn run_pinnacle_rtdose(input: PathBuf, output: PathBuf, plan: usize, image_set: 
 
 /// Converts a local Pinnacle source to DICOM RT.
 ///
-/// The source may be a `.tar` archive, a single patient directory, or an
-/// institution/`Mount` root: a root is searched recursively for patient
-/// directories (directories containing `ImageSet_*.header`) and each one is
-/// converted into `output/<patient-name>/`.
+/// The source may be a `.tar` archive, a single patient directory, an
+/// institution/`Mount` root (searched recursively for patient directories
+/// containing `ImageSet_*.header`), or a folder of `.tar` backup archives
+/// (each converted into `output/<archive-stem>/`).
 pub fn convert_pinnacle(source: &Path, output: &Path) -> Result<(), String> {
     clear_log();
 
@@ -2060,23 +2060,54 @@ pub fn convert_pinnacle(source: &Path, output: &Path) -> Result<(), String> {
     }
 
     let patients = discover_pinnacle_patients(source);
-    if patients.is_empty() {
+    if !patients.is_empty() {
+        let entries: Vec<(String, PathBuf)> = patients
+            .iter()
+            .map(|patient| {
+                (
+                    patient
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("patient")
+                        .to_string(),
+                    patient.clone(),
+                )
+            })
+            .collect();
+        return convert_each(output, &entries);
+    }
+
+    let tars = discover_pinnacle_tars(source);
+    if tars.is_empty() {
         return Err(format!(
-            "Pinnacle source {} contains no patient directories (no ImageSet_*.header files)",
+            "Pinnacle source {} contains no patient directories or .tar archives",
             source.display()
         ));
     }
+    let entries: Vec<(String, PathBuf)> = tars
+        .iter()
+        .map(|tar| {
+            (
+                tar.file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("patient")
+                    .to_string(),
+                tar.clone(),
+            )
+        })
+        .collect();
+    convert_each(output, &entries)
+}
 
+/// Converts each `(name, path)` entry into `output/<name>/`, reporting a
+/// best-effort summary when some entries fail.
+fn convert_each(output: &Path, entries: &[(String, PathBuf)]) -> Result<(), String> {
     let mut succeeded = 0usize;
     let mut failures = Vec::new();
-    for patient in &patients {
+    for (name, path) in entries {
         clear_log();
-        let name = patient
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("patient");
-        let patient_output = output.join(name);
-        if run_convert(patient.clone(), patient_output, 0, 0) == ExitCode::SUCCESS {
+        let entry_output = output.join(name);
+        if run_convert(path.clone(), entry_output, 0, 0) == ExitCode::SUCCESS {
             succeeded += 1;
         } else {
             let log = take_log();
@@ -2096,8 +2127,8 @@ pub fn convert_pinnacle(source: &Path, output: &Path) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "converted {succeeded}/{} Pinnacle patient(s) to {}\n{}",
-        patients.len(),
+        "converted {succeeded}/{} source(s) to {}\n{}",
+        entries.len(),
         output.display(),
         failures.join("\n")
     ))
@@ -2146,6 +2177,33 @@ fn discover_pinnacle_patients(root: &Path) -> Vec<PathBuf> {
     let mut patients = Vec::new();
     walk(root, &mut patients);
     patients
+}
+
+fn is_pinnacle_tar(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
+}
+
+fn discover_pinnacle_tars(root: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, tars: &mut Vec<PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            children.sort();
+            for child in children {
+                if child.is_dir() {
+                    walk(&child, tars);
+                } else if is_pinnacle_tar(&child) {
+                    tars.push(child);
+                }
+            }
+        }
+    }
+    let mut tars = Vec::new();
+    walk(root, &mut tars);
+    tars
 }
 
 /// Converts a non-Pinnacle TPS source to DICOM RT.
@@ -2295,12 +2353,19 @@ pub fn list_source_patients(tps: &str, source: &Path, data: Option<&Path>) -> se
                     "patient",
                 ));
             } else {
-                for patient in discover_pinnacle_patients(source) {
-                    let name = patient
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("patient");
-                    results.push(entry(name, &patient, "patient"));
+                let patients = discover_pinnacle_patients(source);
+                if !patients.is_empty() {
+                    for patient in patients {
+                        let name = patient
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("patient");
+                        results.push(entry(name, &patient, "patient"));
+                    }
+                } else {
+                    for tar in discover_pinnacle_tars(source) {
+                        results.push(entry(&file_stem(&tar), &tar, "archive"));
+                    }
                 }
             }
         }
