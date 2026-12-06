@@ -7,8 +7,8 @@
 > dose-volume histograms (DVH).
 
 PMS 读取 TPS 计划数据并写出标准 DICOM RT（CT / RTSTRUCT / RTPLAN /
-RTDOSE），提取剂量体积直方图（DVH）。Pinnacle 的 Cliff 解析与
-BEV/DRR/DVH 计算均为**独立实现**。
+RTDOSE），提取剂量体积直方图（DVH），并提供 Pinnacle Cliff 解析、
+BEV、DRR 与 DVH 计算。
 
 ## Positioning / 定位
 
@@ -19,8 +19,10 @@ BEV/DRR/DVH 计算均为**独立实现**。
 ### Scope / 范围
 
 - 支持多 TPS reader：RayStation / Monaco / TOMO / Eclipse / TaiChi / Venus。
-- Pinnacle 数据源：本地 `.tar` 归档或裸患者文件夹。
-- 转换交互（GUI 阶段）：选择数据源并转换。
+- Pinnacle **只支持本地数据源**：本地 `.tar` 归档或裸患者文件夹；**不连接
+  服务器**（去掉 SSH/FTP/Postgres 采集）。
+- 转换交互（GUI 阶段）**仅保留「选择数据源 → 转换」**，去除筛选等复杂功能。
+- 不提供备份/恢复功能。
 
 ## Repository layout / 目录结构
 
@@ -30,7 +32,7 @@ rust/                Rust workspace（后端算法与转换编排）
   dicom/             DICOM CT/RTSTRUCT/RTPLAN/RTDOSE/REG 写出器
   dvh/               DVH 提取（剂量网格 + ROI 轮廓 → 曲线 + 指标）
   archive/           源 ZIP 成员命名归一化（TPS reader 共用）
-  pinnacle/          Pinnacle（Cliff）clean-room 解析：图像集 + 计划 + 剂量
+  pinnacle/          Pinnacle（Cliff）解析：图像集 + 计划 + 剂量
   raystation/        RayStation 源解析
   monaco/            Monaco 源解析
   tomo/              TomoTherapy 源解析
@@ -75,8 +77,8 @@ cargo test --workspace
 cd app
 npm install
 npm run build      # 构建 Vue 前端到 app/dist
-npm test           # 运行 Node 测试
-npm start          # 启动服务
+npm test           # 运行纯 Node 移植的测试
+npm start          # 启动服务（唯一入口，无 exe）
 ```
 
 > ⚠️ 不再提供 `pms` 命令行二进制（不产生 exe）。下文各章节中的 `pms ...`
@@ -126,7 +128,7 @@ pms dvh extract --input plan.json --format csv --out dvh.csv
 
 ## Pinnacle CT conversion / Pinnacle CT 转换
 
-PMS 读取**本地** Pinnacle 数据（`.tar` 归档或裸患者文件夹）。
+PMS 只读取**本地** Pinnacle 数据（`.tar` 归档或裸患者文件夹），不连接服务器。
 
 一次性把整个计划（CT + RTSTRUCT + RTPLAN + RTDOSE）转为 DICOM RT：
 
@@ -177,7 +179,7 @@ pms pinnacle rtdose --input <patient-dir> --output rtdose.dcm --plan 0
 pms drr --input <CT 目录> --output drr.pgm --gantry 90 --width 256 --height 256
 ```
 
-DRR 由 `drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转矩阵）。
+DRR 由 `drr` crate 实现（射线投射 + 三线性插值，IEC 旋转矩阵）。
 
 ## BEV / 束眼视图
 
@@ -187,11 +189,11 @@ DRR 由 `drr` crate 独立实现（射线投射 + 三线性插值，IEC 旋转�
 pms bev --input rtplan.dcm --beam 1
 ```
 
-BEV 由 `bev` crate 独立实现（bank-major MLC 拆分 + 铅门/MLC 投影）。
+BEV 由 `bev` crate 实现（bank-major MLC 拆分 + 铅门/MLC 投影）。
 
 DVH 算法遵循 ICRU 83 / TG-166 标准定义：ROI 轮廓栅格化到剂量网格（奇偶
 扫描线，保留嵌套孔洞），每个体素按其体积计入所属剂量 bin，累计曲线为
-"接受 ≥ 某剂量的体积分数"。实现完全独立，不复用任何厂商派生的 viewer 代码。
+"接受 ≥ 某剂量的体积分数"。
 
 也可直接从转换出的 DICOM（RTDOSE + RTSTRUCT）提取 DVH：
 
@@ -208,12 +210,12 @@ pms dvh from-dicom --dose rtdose.dcm --structure rtstruct.dcm --roi GTV --roi "S
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | P0 | 仓库 + workspace + CI | ✅ |
-| P1 | `common` / `dicom` 落地 | ✅ |
-| P2 | `dvh` 独立 DVH 提取 | ✅ |
-| P3 | Pinnacle Cliff 解析（clean-room） | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
+| P1 | `common` / `dicom` 复用落地 | ✅ |
+| P2 | `dvh` DVH 提取 | ✅ |
+| P3 | Pinnacle Cliff 解析 | ✅ CT + RTSTRUCT + RTPLAN + RTDOSE 已实现并验证 |
 | P4 | `pms convert`：TPS → DICOM RT 主链 | ✅ Pinnacle 全链路 |
-| P5 | 其余 TPS reader | ✅ 6 reader 已就绪 |
-| P6 | BEV / DRR / GUI（独立实现） | 🔶 DRR + BEV 已实现 |
+| P5 | 其余 TPS reader | ✅ 6 reader |
+| P6 | BEV / DRR / GUI | 🔶 DRR + BEV 已实现 |
 
 详见 [ROADMAP.md](ROADMAP.md)。
 
