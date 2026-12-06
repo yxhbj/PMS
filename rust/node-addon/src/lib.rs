@@ -216,12 +216,14 @@ pub fn plan_info(rtplan: String) -> String {
 
 /// Renders a BEV image (DRR background + aperture overlay) for one beam, or
 /// one control point / subfield of that beam when `cp_index` is non-negative.
+/// `zoom` scales the field of view (values below 1 show more of the patient).
 #[napi]
 pub fn render_bev(
     rtplan: String,
     beam: u32,
     ct_dir: Option<String>,
     cp_index: Option<i64>,
+    zoom: f64,
 ) -> String {
     let cp_index = cp_index
         .filter(|value| *value >= 0)
@@ -231,6 +233,7 @@ pub fn render_bev(
         beam as u64,
         ct_dir.as_deref().map(Path::new),
         cp_index,
+        zoom,
     ) {
         Ok(bytes) => json!({
             "ok": true,

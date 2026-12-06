@@ -561,6 +561,7 @@ pub fn run_bev(
     output: Option<PathBuf>,
     ct: Option<PathBuf>,
     cp_index: Option<usize>,
+    zoom: f64,
 ) -> ExitCode {
     let aperture = match cp_index {
         Some(index) => bev::compute_bev_at(&input, beam, index),
@@ -589,7 +590,7 @@ pub fn run_bev(
                 return ExitCode::from(1);
             }
         };
-        let rendered = slice_view::render_bev_drr(&volume, &aperture);
+        let rendered = slice_view::render_bev_drr(&volume, &aperture, zoom);
         if let Err(error) = slice_view::write_png(
             &output_path,
             rendered.width,
@@ -2948,12 +2949,14 @@ pub fn viewer_rois_json(structure: &Path) -> Result<String, String> {
 }
 
 /// Renders a BEV image (DRR background + aperture overlay) for one beam (or
-/// one control point / subfield of that beam).
+/// one control point / subfield of that beam). `zoom` scales the rendered
+/// field of view: values below 1 widen the view to show more of the patient.
 pub fn render_bev(
     rtplan: &Path,
     beam: u64,
     ct_dir: Option<&Path>,
     cp_index: Option<usize>,
+    zoom: f64,
 ) -> Result<Vec<u8>, String> {
     clear_log();
     let tmp = web_ui::temp_png_path();
@@ -2963,6 +2966,7 @@ pub fn render_bev(
         Some(tmp.clone()),
         ct_dir.map(Path::to_path_buf),
         cp_index,
+        zoom,
     );
     if status != ExitCode::SUCCESS {
         return Err(take_log_or("BEV render failed"));

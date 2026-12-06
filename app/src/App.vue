@@ -463,7 +463,8 @@ async function loadViewerTab () {
         rtplan: viewer.inputs.rtplan,
         beam: viewer.beam,
         ctDir: viewer.inputs.ctDir || '',
-        cpIndex: viewer.cpIndex
+        cpIndex: viewer.cpIndex,
+        zoom: viewer.zoom
       })
       if (!result.ok) viewer.error = result.error
       else if (result.png) viewer.bevUrl = 'data:image/png;base64,' + result.png
@@ -520,7 +521,7 @@ function renderCtCanvas (axis) {
   const canvas = axis === 'axial'
     ? axialCanvas.value
     : axis === 'coronal' ? coronalCanvas.value : sagittalCanvas.value
-  drawSlice(canvas, rendered)
+  drawSlice(canvas, rendered, axis === 'axial' ? viewer.zoom : 1)
 }
 
 function renderAllCt () {
@@ -569,10 +570,17 @@ function applyWlChange () {
 
 function zoomBy (factor) {
   viewer.zoom = Math.min(8, Math.max(0.25, Math.round(viewer.zoom * factor * 100) / 100))
+  applyZoom()
 }
 
 function resetZoom () {
   viewer.zoom = 1
+  applyZoom()
+}
+
+function applyZoom () {
+  if (viewer.tab === 'ct') renderCtCanvas('axial')
+  else if (viewer.tab === 'bev') loadViewerTab()
 }
 
 const dvhColumns = [
@@ -867,7 +875,6 @@ onBeforeUnmount(() => {
                           v-if="viewer.vol"
                           ref="axialCanvas"
                           class="panel-img"
-                          :style="{ transform: 'scale(' + viewer.zoom + ')' }"
                         ></canvas>
                         <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
                         <div class="canvas-toolbar">
@@ -959,7 +966,6 @@ onBeforeUnmount(() => {
                           v-if="viewer.bevUrl"
                           :src="viewer.bevUrl"
                           class="panel-img"
-                          :style="{ transform: 'scale(' + viewer.zoom + ')' }"
                         />
                         <a-empty v-else-if="!viewer.loading" description="暂无 BEV 图像" />
                         <div class="canvas-toolbar">

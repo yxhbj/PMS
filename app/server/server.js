@@ -503,7 +503,8 @@ async function handleApi (req, res, url) {
       value.rtplan || '',
       Number(value.beam || 1),
       value.ctDir || null,
-      value.cpIndex != null ? Number(value.cpIndex) : null
+      value.cpIndex != null ? Number(value.cpIndex) : null,
+      Number(value.zoom ?? 1)
     ))
     return json(res, result)
   }

@@ -298,18 +298,28 @@ pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()
 /// the jaw and MLC aperture overlaid. The DRR is computed at the beam's
 /// gantry/collimator/couch angles centred on the beam isocenter, so the
 /// aperture (mm at isocenter) shares the detector plane.
-pub fn render_bev_drr(volume: &drr::CtVolume, aperture: &bev::BevAperture) -> SliceRender {
+pub fn render_bev_drr(
+    volume: &drr::CtVolume,
+    aperture: &bev::BevAperture,
+    zoom: f64,
+) -> SliceRender {
     let mut params = drr::DrrParams::for_volume(volume);
     params.gantry_angle_deg = aperture.gantry_deg;
     params.collimator_angle_deg = aperture.collimator_deg;
     params.couch_angle_deg = aperture.couch_deg;
     params.isocenter_mm = aperture.isocenter_mm;
-    params.pixel_size_mm = 1.0;
+
+    // Zoom changes the field of view, not the canvas: the detector stays the
+    // same pixel size while its physical size (pixel_size_mm) scales with
+    // 1/zoom, so zooming out reveals more of the patient around the aperture.
+    let zoom = zoom.clamp(0.05, 16.0);
+    let pixel_size_mm = 1.0 / zoom;
+    params.pixel_size_mm = pixel_size_mm;
 
     let max_x = aperture.jaw_x2.abs().max(aperture.jaw_x1.abs()).max(120.0);
     let max_y = aperture.jaw_y2.abs().max(aperture.jaw_y1.abs()).max(120.0);
-    params.width = ((2.0 * (max_x + 25.0)) / params.pixel_size_mm).ceil() as u32;
-    params.height = ((2.0 * (max_y + 25.0)) / params.pixel_size_mm).ceil() as u32;
+    params.width = ((2.0 * (max_x + 25.0)) / 1.0).ceil() as u32;
+    params.height = ((2.0 * (max_y + 25.0)) / 1.0).ceil() as u32;
 
     let width = params.width;
     let height = params.height;
@@ -333,8 +343,8 @@ pub fn render_bev_drr(volume: &drr::CtVolume, aperture: &bev::BevAperture) -> Sl
 
     let cx = (width as f64 - 1.0) * 0.5;
     let cy = (height as f64 - 1.0) * 0.5;
-    let col = |x: f64| cx + x / params.pixel_size_mm;
-    let row = |y: f64| cy - y / params.pixel_size_mm;
+    let col = |x: f64| cx + x / pixel_size_mm;
+    let row = |y: f64| cy - y / pixel_size_mm;
 
     for leaf in &aperture.mlc {
         let [x1, x2, y1, y2] = *leaf;

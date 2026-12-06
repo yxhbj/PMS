@@ -432,10 +432,32 @@ export function renderSlice (state, axis, index) {
   return null
 }
 
-export function drawSlice (canvas, rendered) {
+export function drawSlice (canvas, rendered, zoom = 1) {
   if (!canvas || !rendered) return
-  canvas.width = rendered.width
-  canvas.height = rendered.height
+  let width = rendered.width
+  let height = rendered.height
+  let pixels = rendered.pixels
+
+  // Zoom crops the source image rather than scaling the canvas: the central
+  // 1/zoom region is extracted and the (fixed-size) canvas displays it, so
+  // zooming in magnifies while zooming out returns to the full field of view.
+  if (zoom > 1) {
+    const cw = Math.max(1, Math.round(width / zoom))
+    const ch = Math.max(1, Math.round(height / zoom))
+    const sx = Math.floor((width - cw) / 2)
+    const sy = Math.floor((height - ch) / 2)
+    const crop = new Uint8ClampedArray(cw * ch * 4)
+    for (let y = 0; y < ch; y++) {
+      const srcStart = ((sy + y) * width + sx) * 4
+      crop.set(pixels.subarray(srcStart, srcStart + cw * 4), y * cw * 4)
+    }
+    pixels = crop
+    width = cw
+    height = ch
+  }
+
+  canvas.width = width
+  canvas.height = height
   const ctx = canvas.getContext('2d')
-  ctx.putImageData(new ImageData(rendered.pixels, rendered.width, rendered.height), 0, 0)
+  ctx.putImageData(new ImageData(pixels, width, height), 0, 0)
 }
