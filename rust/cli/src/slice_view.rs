@@ -43,12 +43,13 @@ pub fn render_ct_slice(
 
     if let Some(rois) = rois {
         let tolerance = volume.spacing_mm[2] * 0.6;
-        for roi in rois {
+        for (roi_index, roi) in rois.iter().enumerate() {
             if !roi_filter.is_empty() && !roi_filter.iter().any(|name| name == &roi.name) {
                 continue;
             }
+            let color = roi_color(roi_index);
             for contour in &roi.contours {
-                overlay_contour(&mut rgba, volume, contour, z_mm, tolerance, [255, 80, 80]);
+                overlay_contour(&mut rgba, volume, contour, z_mm, tolerance, color);
             }
         }
     }
@@ -63,6 +64,30 @@ pub fn render_ct_slice(
 fn window_level_gray(hu: f64, window: f64, level: f64) -> u8 {
     let scaled = (hu - (level - window / 2.0)) / window;
     (scaled * 255.0).clamp(0.0, 255.0) as u8
+}
+
+/// Distinct contour colors, assigned per ROI (cycling beyond the palette).
+const ROI_COLORS: [[u8; 3]; 16] = [
+    [255, 80, 80],
+    [80, 189, 255],
+    [80, 220, 100],
+    [255, 193, 80],
+    [186, 130, 255],
+    [80, 240, 200],
+    [255, 130, 200],
+    [210, 210, 90],
+    [255, 160, 80],
+    [130, 220, 255],
+    [160, 255, 130],
+    [255, 120, 120],
+    [200, 160, 255],
+    [120, 255, 255],
+    [255, 220, 120],
+    [220, 120, 255],
+];
+
+fn roi_color(index: usize) -> [u8; 3] {
+    ROI_COLORS[index % ROI_COLORS.len()]
 }
 
 fn overlay_dose(rgba: &mut [u8], volume: &drr::CtVolume, grid: &DoseGrid, z_mm: f64) {
