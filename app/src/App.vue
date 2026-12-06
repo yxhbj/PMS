@@ -21,17 +21,12 @@ const statusMeta = {
 }
 
 const tasks = ref([])
-const formVisible = ref(false)
-const form = reactive({ sourceId: '', output: '', planId: '' })
-const adding = ref(false)
 
 const sources = ref([])
 const sourceFormVisible = ref(false)
-const sourceForm = reactive({ name: '', tps: 'pinnacle', path: '', data: '' })
+const sourceForm = reactive({ name: '', tps: 'pinnacle', path: '', data: '', output: '' })
 
 const results = ref([])
-
-const selectedSource = computed(() => sources.value.find((item) => item.id === form.sourceId) || null)
 
 const detailVisible = ref(false)
 const detail = reactive({ id: '', source: '', data: '', log: '', files: [] })
@@ -59,9 +54,10 @@ const columns = [
 ]
 
 const sourceColumns = [
-  { title: '名称', dataIndex: 'name', key: 'name', width: 160 },
-  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 110 },
+  { title: '名称', dataIndex: 'name', key: 'name', width: 150 },
+  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 100 },
   { title: '路径', dataIndex: 'path', key: 'path', ellipsis: true },
+  { title: '输出目录', dataIndex: 'output', key: 'output', ellipsis: true },
   { title: '操作', key: 'action', width: 130 }
 ]
 
@@ -96,42 +92,25 @@ async function refreshTasks () {
   if (active) detail.log = active.log
 }
 
-function openAddForm () {
-  form.sourceId = sources.value.length ? sources.value[0].id : ''
-  form.output = ''
-  form.planId = ''
-  formVisible.value = true
+function deriveOutput (p) {
+  const cleaned = p.replace(/[\\/]+$/, '')
+  const sep = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'))
+  const dot = cleaned.lastIndexOf('.')
+  const stem = dot > sep ? cleaned.slice(0, dot) : cleaned
+  return stem + '_DICOM'
 }
 
-async function addTask () {
-  const source = selectedSource.value
-  if (!source) { message.warning('请先在上方添加并选择数据源'); return }
-  if (!form.output.trim()) { message.warning('请选择输出目录'); return }
-  adding.value = true
-  try {
-    await api('add-task', {
-      source: source.path,
-      output: form.output.trim(),
-      tps: source.tps,
-      planId: form.planId.trim(),
-      data: source.data || ''
-    })
-    formVisible.value = false
-    await refreshTasks()
-    message.success('已加入转换队列')
-  } finally {
-    adding.value = false
-  }
-}
-
-async function pickNative (target, kind) {
-  const start = form[target] || ''
-  const result = await api('native-pick', { kind, start: start.trim() })
-  if (result.ok && result.path) {
-    form[target] = result.path
-  } else if (result.error) {
-    message.error(result.error)
-  }
+async function convertSource (source) {
+  const output = (source.output || '').trim() || deriveOutput(source.path)
+  await api('add-task', {
+    source: source.path,
+    output,
+    tps: source.tps,
+    planId: '',
+    data: source.data || ''
+  })
+  await refreshTasks()
+  message.success(`已加入转换队列：${output}`)
 }
 
 async function pickSourceNative (target, kind) {
@@ -153,6 +132,7 @@ function openSourceForm () {
   sourceForm.tps = 'pinnacle'
   sourceForm.path = ''
   sourceForm.data = ''
+  sourceForm.output = ''
   sourceFormVisible.value = true
 }
 
@@ -163,7 +143,8 @@ async function addSource () {
     name: sourceForm.name.trim(),
     tps: sourceForm.tps,
     path: sourceForm.path.trim(),
-    data: sourceForm.data.trim()
+    data: sourceForm.data.trim(),
+    output: sourceForm.output.trim()
   })
   sourceFormVisible.value = false
   message.success('已保存数据源')
@@ -171,13 +152,6 @@ async function addSource () {
 
 async function removeSource (source) {
   sources.value = await api('remove-source', { id: source.id })
-}
-
-function useSource (source) {
-  form.sourceId = source.id
-  form.output = ''
-  form.planId = ''
-  formVisible.value = true
 }
 
 async function refreshResults () {
@@ -392,7 +366,7 @@ onBeforeUnmount(() => {
           <template v-if="column.key === 'tps'">{{ tpsLabel(record.tps) }}</template>
           <template v-else-if="column.key === 'action'">
             <a-space>
-              <a-button size="small" type="link" @click="useSource(record)">转换</a-button>
+              <a-button size="small" type="link" @click="convertSource(record)">转换</a-button>
               <a-button size="small" type="text" danger @click="removeSource(record)">
                 <template #icon><DeleteOutlined /></template>
               </a-button>
@@ -403,13 +377,7 @@ onBeforeUnmount(() => {
       <a-empty v-if="!sources.length" description="暂无数据源，可保存常用文件夹/归档后一键转换" />
     </a-card>
 
-    <a-card class="panel" :bordered="false">
-      <div class="toolbar">
-        <a-button type="primary" @click="openAddForm">
-          <template #icon><PlusOutlined /></template>
-          添加任务
-        </a-button>
-      </div>
+    <a-card class="panel" :bordered="false" title="转换任务队列">
       <a-table
         :columns="columns"
         :data-source="tasks"
@@ -455,7 +423,7 @@ onBeforeUnmount(() => {
           </template>
         </template>
       </a-table>
-      <a-empty v-if="!tasks.length" description="暂无任务，点击「添加任务」开始转换" />
+      <a-empty v-if="!tasks.length" description="暂无任务，点击数据源的「转换」开始" />
     </a-card>
 
     <a-card class="panel" :bordered="false" title="转换结果">
@@ -481,46 +449,6 @@ onBeforeUnmount(() => {
       </a-table>
       <a-empty v-if="!resultRows.length" description="暂无转换结果，转换成功后在此浏览" />
     </a-card>
-
-    <a-modal
-      v-model:open="formVisible"
-      title="添加转换任务"
-      ok-text="添加"
-      cancel-text="取消"
-      :confirm-loading="adding"
-      @ok="addTask"
-    >
-      <a-form layout="vertical">
-        <a-form-item label="数据源">
-          <a-select
-            v-model:value="form.sourceId"
-            :options="sources.map((s) => ({ value: s.id, label: `${s.name}（${tpsLabel(s.tps)}）` }))"
-            placeholder="请选择已定义的数据源"
-          />
-          <div v-if="selectedSource" class="detail-source" style="margin-top: 0.4rem">
-            {{ selectedSource.path }}
-            <span v-if="selectedSource.data"> · 数据：{{ selectedSource.data }}</span>
-          </div>
-          <div v-if="!sources.length" class="detail-source" style="margin-top: 0.4rem">
-            暂无数据源，请先在上方「数据源」中定义。
-          </div>
-        </a-form-item>
-
-        <a-form-item v-if="selectedSource && selectedSource.tps === 'taichi'" label="TaiChi 模型 UID（可选，单模型时自动发现）">
-          <a-input v-model:value="form.planId" placeholder="留空自动选择" />
-        </a-form-item>
-
-        <a-form-item label="输出目录">
-          <div class="input-with-browse">
-            <a-input v-model:value="form.output" placeholder="例如 C:\pms-out" />
-            <a-button @click="pickNative('output', 'folder')">
-              <template #icon><FolderOpenOutlined /></template>
-              浏览
-            </a-button>
-          </div>
-        </a-form-item>
-      </a-form>
-    </a-modal>
 
     <a-modal
       v-model:open="sourceFormVisible"
@@ -549,6 +477,12 @@ onBeforeUnmount(() => {
           <div class="input-with-browse">
             <a-input v-model:value="sourceForm.data" placeholder="Eclipse FileData 根目录" />
             <a-button @click="pickSourceNative('data', 'folder')">浏览</a-button>
+          </div>
+        </a-form-item>
+        <a-form-item label="输出目录（留空则自动生成到数据源旁）">
+          <div class="input-with-browse">
+            <a-input v-model:value="sourceForm.output" placeholder="例如 C:\pms-out" />
+            <a-button @click="pickSourceNative('output', 'folder')">浏览</a-button>
           </div>
         </a-form-item>
       </a-form>

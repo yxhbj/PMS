@@ -202,7 +202,8 @@ async function handleApi (req, res, url) {
       name: (value.name || '').trim(),
       tps: value.tps || 'pinnacle',
       path: (value.path || '').trim(),
-      data: value.data || ''
+      data: value.data || '',
+      output: (value.output || '').trim()
     }
     if (!item.name) return json(res, { error: 'missing name' }, 400)
     if (!item.path) return json(res, { error: 'missing path' }, 400)
