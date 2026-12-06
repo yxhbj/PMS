@@ -79,6 +79,7 @@ const viewer = reactive({
   dvh: null,
   bev: null,
   bevUrl: null,
+  bevRotate: false,
   vol: null,
   dose: null,
   rois: null,
@@ -382,6 +383,7 @@ async function openResultViewer (row) {
   viewer.dvh = null
   viewer.bev = null
   viewer.bevUrl = null
+  viewer.bevRotate = false
   viewer.vol = null
   viewer.dose = null
   viewer.rois = null
@@ -966,6 +968,7 @@ onBeforeUnmount(() => {
                           v-if="viewer.bevUrl"
                           :src="viewer.bevUrl"
                           class="panel-img"
+                          :style="viewer.bevRotate ? { transform: 'rotate(180deg)' } : null"
                         />
                         <a-empty v-else-if="!viewer.loading" description="暂无 BEV 图像" />
                         <div class="canvas-toolbar">
@@ -978,6 +981,7 @@ onBeforeUnmount(() => {
                             <a-button size="small" @click="zoomBy(0.8)">－</a-button>
                             <a-button size="small" type="text" @click="resetZoom">{{ Math.round(viewer.zoom * 100) }}%</a-button>
                             <a-button size="small" @click="zoomBy(1.25)">＋</a-button>
+                            <a-button size="small" :type="viewer.bevRotate ? 'primary' : 'default'" @click="viewer.bevRotate = !viewer.bevRotate">旋转180°</a-button>
                           </span>
                         </div>
                       </div>
