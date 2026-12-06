@@ -91,7 +91,9 @@ const viewer = reactive({
   cpIndex: 0,
   cpCount: 0,
   dvhMaxDose: null,
-  dvhStep: 1.0
+  dvhStep: 1.0,
+  window: 400,
+  level: 40
 })
 
 const columns = [
@@ -380,6 +382,8 @@ async function openResultViewer (row) {
   viewer.planInfo = null
   viewer.cpIndex = 0
   viewer.cpCount = 0
+  viewer.window = 400
+  viewer.level = 40
   viewer.error = ''
   loadViewerTab()
 }
@@ -421,21 +425,27 @@ async function loadViewerTab () {
           ctDir: viewer.inputs.ctDir,
           index: viewer.sliceIndex,
           rtdose: viewer.inputs.rtdose,
-          rtstruct: viewer.inputs.rtstruct
+          rtstruct: viewer.inputs.rtstruct,
+          window: viewer.window,
+          level: viewer.level
         }),
         api('viewer-ortho', {
           ctDir: viewer.inputs.ctDir,
           axis: 'coronal',
           index: -1,
           rtdose: viewer.inputs.rtdose,
-          rtstruct: viewer.inputs.rtstruct
+          rtstruct: viewer.inputs.rtstruct,
+          window: viewer.window,
+          level: viewer.level
         }),
         api('viewer-ortho', {
           ctDir: viewer.inputs.ctDir,
           axis: 'sagittal',
           index: -1,
           rtdose: viewer.inputs.rtdose,
-          rtstruct: viewer.inputs.rtstruct
+          rtstruct: viewer.inputs.rtstruct,
+          window: viewer.window,
+          level: viewer.level
         })
       ])
       if (!axial.ok) viewer.error = axial.error
@@ -499,6 +509,20 @@ async function pageControlPoint (delta) {
   const next = viewer.cpIndex + delta
   if (next < 0 || next >= viewer.cpCount) return
   viewer.cpIndex = next
+  await loadViewerTab()
+}
+
+const wlPresets = [
+  { label: '软组织', window: 400, level: 40 },
+  { label: '肺', window: 1500, level: -600 },
+  { label: '骨', window: 2000, level: 500 },
+  { label: '脑', window: 80, level: 40 },
+  { label: '纵隔', window: 350, level: 50 }
+]
+
+async function applyWlPreset (preset) {
+  viewer.window = preset.window
+  viewer.level = preset.level
   await loadViewerTab()
 }
 
@@ -805,6 +829,38 @@ onBeforeUnmount(() => {
                         </div>
                       </div>
                       <div class="split-side">
+                        <div class="wl-panel">
+                          <div class="wl-presets">
+                            <a-button
+                              v-for="p in wlPresets"
+                              :key="p.label"
+                              size="small"
+                              @click="applyWlPreset(p)"
+                            >{{ p.label }}</a-button>
+                          </div>
+                          <div class="wl-row">
+                            <span class="wl-label">窗宽</span>
+                            <a-slider
+                              v-model:value="viewer.window"
+                              :min="1"
+                              :max="4000"
+                              style="flex: 1"
+                              @change="loadViewerTab"
+                            />
+                            <span class="wl-value">{{ viewer.window }}</span>
+                          </div>
+                          <div class="wl-row">
+                            <span class="wl-label">窗位</span>
+                            <a-slider
+                              v-model:value="viewer.level"
+                              :min="-1024"
+                              :max="3071"
+                              style="flex: 1"
+                              @change="loadViewerTab"
+                            />
+                            <span class="wl-value">{{ viewer.level }}</span>
+                          </div>
+                        </div>
                         <div class="split-cell">
                           <img v-if="viewer.coronalUrl" :src="viewer.coronalUrl" class="panel-img" />
                           <span class="mpr-tag">冠状位</span>
@@ -1070,6 +1126,11 @@ body {
   padding: 0 0.3rem;
   border-radius: 4px;
 }
+.wl-panel { background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 0.5rem; flex: none; }
+.wl-presets { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.5rem; }
+.wl-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.15rem 0; }
+.wl-label { color: #8b949e; font-size: 0.78rem; flex: none; }
+.wl-value { color: #e6edf3; font-size: 0.78rem; min-width: 2.6rem; text-align: right; }
 .side-title { font-weight: 600; font-size: 0.85rem; flex: none; }
 .beam-list { margin: 0; padding: 0; list-style: none; flex: none; max-height: 40%; overflow: auto; }
 .beam-list li {
