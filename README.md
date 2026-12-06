@@ -19,10 +19,8 @@ BEV/DRR/DVH 计算均为**独立实现**。
 ### Scope / 范围
 
 - 支持多 TPS reader：RayStation / Monaco / TOMO / Eclipse / TaiChi / Venus。
-- Pinnacle 只支持本地数据源：本地 `.tar` 归档或裸患者文件夹，不连接服务器
-  （去掉 SSH/FTP/Postgres 采集）。
-- 转换交互（GUI 阶段）仅保留「选择数据源 → 转换」，去除筛选等复杂功能。
-- 不提供备份/恢复功能。
+- Pinnacle 数据源：本地 `.tar` 归档或裸患者文件夹。
+- 转换交互（GUI 阶段）：选择数据源并转换。
 
 ## Repository layout / 目录结构
 
@@ -128,7 +126,7 @@ pms dvh extract --input plan.json --format csv --out dvh.csv
 
 ## Pinnacle CT conversion / Pinnacle CT 转换
 
-PMS 只读取**本地** Pinnacle 数据（`.tar` 归档或裸患者文件夹），不连接服务器。
+PMS 读取**本地** Pinnacle 数据（`.tar` 归档或裸患者文件夹）。
 
 一次性把整个计划（CT + RTSTRUCT + RTPLAN + RTDOSE）转为 DICOM RT：
 

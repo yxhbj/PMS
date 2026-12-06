@@ -23,8 +23,7 @@ BEV/DRR/DVH 计算均为独立实现。
 ### P3 — Pinnacle Cliff 解析（clean-room）
 
 - 依据公开格式资料重新整理 Cliff 文件格式，**不复用** `pinnreader` 源码。
-- 只支持本地数据源：本地 `.tar` 归档或裸患者文件夹（Patients 目录），
-  不连接服务器（去掉 SSH/FTP/Postgres 采集路径）。
+- 只支持本地数据源：本地 `.tar` 归档或裸患者文件夹（Patients 目录）。
 - ✅ 已完成：图像集（`ImageSet_*.header` / `.ImageInfo` / `.img`）解析与
   规划 CT 写出（`pms pinnacle ct`）；`plan.roi`（RTSTRUCT 轮廓）与
   `plan.Points`（点）解析与 RTSTRUCT 写出（`pms pinnacle rtstruct`）；
@@ -53,8 +52,8 @@ BEV/DRR/DVH 计算均为独立实现。
   精简 `dose.rs` / `options.rs` / `lib.rs`，保留其余 TPS 编排
   （149 个测试通过，clippy / fmt 全绿）。
 - ✅ 已完成：`cli convert-tps` 命令接入 `convert`，按
-  `--tps eclipse|monaco|tomo|taichi|venusx|raystation` 选择数据源转换
-  （简化的转换入口，无筛选/服务器）。支持 `.zip` 源自动解包，TaiChi 自动
+  `--tps eclipse|monaco|tomo|taichi|venusx|raystation` 选择数据源转换。
+  支持 `.zip` 源自动解包，TaiChi 自动
   定位患者目录并自动发现/列出源模型（`--plan-id` 或单模型自动选择），
   并内置共享 Temp 目录不可写时的进程级 TMP/TEMP 回退。
   已用真实样本端到端验证：TOMO（622 个 DICOM，status=success）、
@@ -72,7 +71,7 @@ BEV/DRR/DVH 计算均为独立实现。
   等中心处计算 DRR，并把铅门/MLC 孔径叠加其上。
 - ✅ 已完成：单二进制浏览器 GUI——`pms serve` 内嵌构建好的 Vue 前端
   （`app/`，Vue 3 + Ant Design Vue），提供转换**任务队列**（添加任务自动
-  排队、状态/日志流式更新）+ 简化添加表单（只选数据源/TPS/输出）+ 结果
+  排队、状态/日志流式更新）+ 添加表单（数据源/TPS/输出）+ 结果
   查看器（CT 二维切片 + 剂量颜色叠加 + 轮廓叠加、DVH 曲线、BEV 含 DRR
   背景与孔径叠加）。`pms serve` 即可在浏览器打开使用，无需 Electron。
 - ✅ 已完成：添加任务表单的本地文件夹/文件选择器——数据源带「浏览文件」与
@@ -85,13 +84,6 @@ BEV/DRR/DVH 计算均为独立实现。
   转换）；Monaco/TOMO/VenusX 为单个目录；Pinnacle/TaiChi 支持文件或文件夹。
   Eclipse 的 `--data`（FileData 根目录）覆盖快照声明的根目录。
 - ⏳ 待实现：完整医学影像查看器的 3D / 等剂量线 / 剂量云等高级视图。
-
-## 明确不做
-
-- 备份 / 恢复 / 机器资源管理。
-- Pinnacle 服务器连接（SSH/FTP/Postgres 采集）。
-- 直接复制任何厂商派生的 Cliff 解析与 BEV/DRR/DVH 计算技术；
-  这些能力在 PMS 中全部独立实现。
 
 ## 分发与代码签名
 
