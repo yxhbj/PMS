@@ -430,6 +430,7 @@ onBeforeUnmount(() => {
                 row-key="id"
                 :pagination="false"
                 size="small"
+                :locale="{ emptyText: '暂无数据源，可保存常用文件夹/归档后一键转换' }"
                 :custom-row="(record) => ({ onClick: () => selectSource(record) })"
                 :row-class-name="() => 'clickable-row'"
               >
@@ -445,7 +446,6 @@ onBeforeUnmount(() => {
                   </template>
                 </template>
               </a-table>
-              <a-empty v-if="!sources.length" description="暂无数据源，可保存常用文件夹/归档后一键转换" />
             </a-tab-pane>
 
             <a-tab-pane key="tasks" tab="任务队列">
@@ -455,6 +455,7 @@ onBeforeUnmount(() => {
                 row-key="id"
                 :pagination="false"
                 size="small"
+                :locale="{ emptyText: '暂无任务，点击数据源的「转换」开始' }"
                 :custom-row="(record) => ({ onClick: () => selectTask(record) })"
                 :row-class-name="() => 'clickable-row'"
               >
@@ -485,7 +486,6 @@ onBeforeUnmount(() => {
                   </template>
                 </template>
               </a-table>
-              <a-empty v-if="!tasks.length" description="暂无任务，点击数据源的「转换」开始" />
             </a-tab-pane>
 
             <a-tab-pane key="results" tab="转换结果">
@@ -495,6 +495,7 @@ onBeforeUnmount(() => {
                 :row-key="(row) => row.result.path"
                 :pagination="false"
                 size="small"
+                :locale="{ emptyText: '暂无转换结果，转换成功后在此浏览' }"
                 :custom-row="(record) => ({ onClick: () => openResultViewer(record) })"
                 :row-class-name="() => 'clickable-row'"
               >
@@ -509,7 +510,6 @@ onBeforeUnmount(() => {
                   </template>
                 </template>
               </a-table>
-              <a-empty v-if="!resultRows.length" description="暂无转换结果，转换成功后在此浏览" />
             </a-tab-pane>
           </a-tabs>
         </a-card>

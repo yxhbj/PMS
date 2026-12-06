@@ -7,11 +7,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { createRequire } from 'node:module'
+import { DatabaseSync } from 'node:sqlite'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, '..', 'dist')
-const SOURCES_FILE = path.join(__dirname, 'sources.json')
+const DB_FILE = path.join(__dirname, 'pms.db')
 
 let addon
 try {
@@ -21,20 +22,123 @@ try {
   process.exit(1)
 }
 
-const tasks = new Map()
-let taskSeq = 0
+// ---- SQLite-backed data store ----
+const db = new DatabaseSync(DB_FILE)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS sources (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tps TEXT NOT NULL DEFAULT 'pinnacle',
+    path TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '',
+    output TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '',
+    output TEXT NOT NULL,
+    tps TEXT NOT NULL,
+    plan_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    log TEXT NOT NULL DEFAULT '',
+    files TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT
+  );
+`)
+// Workers do not survive a restart: tasks left in 'running' state are stale.
+db.prepare("UPDATE tasks SET status = 'error', log = 'service restarted during conversion', finished_at = ? WHERE status = 'running'")
+  .run(new Date().toISOString())
 
-// ---- data sources (persisted) ----
-function loadSources () {
+// One-time migration from the previous JSON store (sources.json) to SQLite.
+const LEGACY_SOURCES_FILE = path.join(__dirname, 'sources.json')
+if (fs.existsSync(LEGACY_SOURCES_FILE)) {
   try {
-    return JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8'))
-  } catch {
-    return []
+    const legacy = JSON.parse(fs.readFileSync(LEGACY_SOURCES_FILE, 'utf8'))
+    const count = db.prepare('SELECT COUNT(*) AS n FROM sources').get().n
+    if (Array.isArray(legacy) && legacy.length && count === 0) {
+      const insert = db.prepare('INSERT INTO sources (id, name, tps, path, data, output) VALUES (?, ?, ?, ?, ?, ?)')
+      for (const item of legacy) {
+        insert.run(
+          String(item.id || newId()),
+          (item.name || '').trim(),
+          item.tps || 'pinnacle',
+          (item.path || '').trim(),
+          item.data || '',
+          (item.output || '').trim()
+        )
+      }
+      console.log(`migrated ${legacy.length} data source(s) from sources.json to SQLite`)
+    }
+    fs.rmSync(LEGACY_SOURCES_FILE, { force: true })
+  } catch (error) {
+    console.error('failed to migrate sources.json:', error)
   }
 }
 
-function saveSources (sources) {
-  fs.writeFileSync(SOURCES_FILE, JSON.stringify(sources, null, 2), 'utf8')
+function newId () {
+  return `${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+}
+
+function rowToTask (row) {
+  return {
+    id: row.id,
+    source: row.source,
+    data: row.data,
+    output: row.output,
+    tps: row.tps,
+    planId: row.plan_id,
+    status: row.status,
+    log: row.log,
+    files: JSON.parse(row.files || '[]')
+  }
+}
+
+function listSources () {
+  return db.prepare('SELECT * FROM sources ORDER BY rowid').all()
+}
+
+function addSource (item) {
+  db.prepare('INSERT INTO sources (id, name, tps, path, data, output) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(item.id, item.name, item.tps, item.path, item.data, item.output)
+  return listSources()
+}
+
+function removeSourceById (id) {
+  db.prepare('DELETE FROM sources WHERE id = ?').run(id)
+  return listSources()
+}
+
+function listTasks () {
+  return db.prepare('SELECT * FROM tasks ORDER BY rowid').all().map(rowToTask)
+}
+
+function insertTask (task) {
+  db.prepare('INSERT INTO tasks (id, source, data, output, tps, plan_id, status, log, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(task.id, task.source, task.data, task.output, task.tps, task.planId, task.status, task.log, JSON.stringify(task.files || []))
+}
+
+function getTask (id) {
+  const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id)
+  return row ? rowToTask(row) : null
+}
+
+function setTask (id, fields) {
+  const sets = []
+  const values = []
+  for (const [key, value] of Object.entries(fields)) {
+    sets.push(`${key} = ?`)
+    values.push(value)
+  }
+  if (!sets.length) return
+  values.push(id)
+  db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values)
+}
+
+function deleteTask (id) {
+  db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
 }
 
 function readBody (req) {
@@ -90,32 +194,25 @@ function startConversion (taskId, tps, source, data, planId, output) {
   const worker = new Worker(path.join(__dirname, 'convert-worker.js'), {
     workerData: { taskId, tps, source, data: data || null, planId: planId || null, output }
   })
-  worker.on('message', (result) => {
-    const task = tasks.get(taskId)
-    if (!task) return
-    task.files = result.files || []
-    if (result.ok) {
-      task.status = 'success'
-      task.log = `converted to ${output}`
-    } else {
-      task.status = 'error'
-      task.log = result.error || 'conversion failed'
-    }
+  const finish = (fields) => {
+    setTask(taskId, { ...fields, finished_at: new Date().toISOString() })
     worker.terminate()
+  }
+  worker.on('message', (result) => {
+    if (result.ok) {
+      finish({ status: 'success', log: `converted to ${output}`, files: JSON.stringify(result.files || []) })
+    } else {
+      finish({ status: 'error', log: result.error || 'conversion failed', files: JSON.stringify(result.files || []) })
+    }
   })
   worker.on('error', (error) => {
-    const task = tasks.get(taskId)
-    if (task) {
-      task.status = 'error'
-      task.log = String(error)
-    }
+    setTask(taskId, { status: 'error', log: String(error), finished_at: new Date().toISOString() })
   })
   worker.on('exit', (code) => {
     if (code !== 0) {
-      const task = tasks.get(taskId)
+      const task = getTask(taskId)
       if (task && task.status === 'running') {
-        task.status = 'error'
-        task.log = `conversion worker exited with code ${code}`
+        setTask(taskId, { status: 'error', log: `conversion worker exited with code ${code}`, finished_at: new Date().toISOString() })
       }
     }
   })
@@ -132,9 +229,8 @@ async function handleApi (req, res, url) {
     const output = (value.output || '').trim()
     if (!source) return json(res, { error: 'missing source' }, 400)
     if (!output) return json(res, { error: 'missing output' }, 400)
-    const id = `${process.pid}-${++taskSeq}`
     const task = {
-      id,
+      id: newId(),
       source,
       data: value.data || '',
       output,
@@ -144,20 +240,19 @@ async function handleApi (req, res, url) {
       log: '',
       files: []
     }
-    tasks.set(id, task)
-    startConversion(id, tps, source, value.data || '', value.planId || '', output)
-    return json(res, { id })
+    insertTask(task)
+    startConversion(task.id, tps, source, value.data || '', value.planId || '', output)
+    return json(res, { id: task.id })
   }
 
   if (url === '/api/list-tasks') {
-    const list = [...tasks.values()].map((t) => ({ ...t }))
-    return json(res, list)
+    return json(res, listTasks())
   }
 
   if (url === '/api/remove-task') {
-    const task = tasks.get(value.taskId)
+    const task = getTask(value.taskId)
     if (task && task.status !== 'running') {
-      tasks.delete(value.taskId)
+      deleteTask(value.taskId)
       return json(res, true)
     }
     return json(res, false)
@@ -199,13 +294,12 @@ async function handleApi (req, res, url) {
   }
 
   if (url === '/api/list-sources') {
-    return json(res, loadSources())
+    return json(res, listSources())
   }
 
   if (url === '/api/add-source') {
-    const sources = loadSources()
     const item = {
-      id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+      id: newId(),
       name: (value.name || '').trim(),
       tps: value.tps || 'pinnacle',
       path: (value.path || '').trim(),
@@ -214,15 +308,11 @@ async function handleApi (req, res, url) {
     }
     if (!item.name) return json(res, { error: 'missing name' }, 400)
     if (!item.path) return json(res, { error: 'missing path' }, 400)
-    sources.push(item)
-    saveSources(sources)
-    return json(res, sources)
+    return json(res, addSource(item))
   }
 
   if (url === '/api/remove-source') {
-    const sources = loadSources().filter((s) => s.id !== value.id)
-    saveSources(sources)
-    return json(res, sources)
+    return json(res, removeSourceById(value.id))
   }
 
   if (url === '/api/list-source-patients') {
@@ -235,7 +325,7 @@ async function handleApi (req, res, url) {
 
   if (url === '/api/list-results') {
     const results = []
-    for (const task of tasks.values()) {
+    for (const task of listTasks()) {
       if (task.status !== 'success') continue
       let sets = []
       try {
