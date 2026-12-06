@@ -181,6 +181,33 @@ pub fn list_beams(rtplan: String) -> String {
     }
 }
 
+/// Exports the CT volume for client-side slice rendering (JSON object).
+#[napi]
+pub fn viewer_volume(ct_dir: String) -> String {
+    match cli::viewer_volume_json(Path::new(&ct_dir)) {
+        Ok(json) => json,
+        Err(message) => err(message),
+    }
+}
+
+/// Exports the dose grid for client-side dose colourwash (JSON object).
+#[napi]
+pub fn viewer_dose(dose: String) -> String {
+    match cli::viewer_dose_json(Path::new(&dose)) {
+        Ok(json) => json,
+        Err(message) => err(message),
+    }
+}
+
+/// Exports the RTSTRUCT ROIs for client-side contour overlay (JSON array).
+#[napi]
+pub fn viewer_rois(structure: String) -> String {
+    match cli::viewer_rois_json(Path::new(&structure)) {
+        Ok(json) => json,
+        Err(message) => err(message),
+    }
+}
+
 /// Reads fractionation and dose-reference info from an RT Plan (JSON object).
 #[napi]
 pub fn plan_info(rtplan: String) -> String {

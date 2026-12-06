@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Mutex, OnceLock};
 
+use base64::Engine as _;
 use dvh::{compute_dvh, DoseGrid, DvhParams, Roi};
 use serde::{Deserialize, Serialize};
 
@@ -2887,6 +2888,63 @@ pub fn render_orthogonal(
     let tmp = web_ui::temp_png_path();
     slice_view::write_png(&tmp, rendered.width, rendered.height, &rendered.rgba)?;
     std::fs::read(&tmp).map_err(|error| error.to_string())
+}
+
+/// Exports the decoded CT volume (voxels as base64 little-endian i16) plus
+/// its geometry so the browser can render slices client-side and page through
+/// them without a round-trip per slice.
+pub fn viewer_volume_json(ct_dir: &Path) -> Result<String, String> {
+    clear_log();
+    let volume = cached_ct_volume(ct_dir).map_err(|error| take_log_or(&error))?;
+    let voxels = volume
+        .voxels
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect::<Vec<u8>>();
+    Ok(serde_json::json!({
+        "columns": volume.columns,
+        "rows": volume.rows,
+        "slices": volume.slices,
+        "spacing": volume.spacing_mm,
+        "origin": volume.origin_mm,
+        "voxels": base64::engine::general_purpose::STANDARD.encode(voxels),
+    })
+    .to_string())
+}
+
+/// Exports the decoded dose grid (samples as base64 little-endian f32) plus
+/// its geometry and maximum, for client-side dose colourwash.
+pub fn viewer_dose_json(dose: &Path) -> Result<String, String> {
+    clear_log();
+    let grid = cached_dose_grid(dose).map_err(|error| take_log_or(&error))?;
+    let max_dose = cached_dose_max(dose);
+    let values = grid
+        .values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect::<Vec<u8>>();
+    Ok(serde_json::json!({
+        "columns": grid.size[0],
+        "rows": grid.size[1],
+        "slices": grid.size[2],
+        "spacing": grid.spacing,
+        "origin": grid.origin,
+        "columnDirection": grid.column_direction,
+        "rowDirection": grid.row_direction,
+        "sliceDirection": grid.slice_direction,
+        "values": base64::engine::general_purpose::STANDARD.encode(values),
+        "max": max_dose,
+        "unit": grid.dose_unit,
+    })
+    .to_string())
+}
+
+/// Exports the decoded RTSTRUCT ROIs (names, colours and planar contours) for
+/// client-side contour overlay.
+pub fn viewer_rois_json(structure: &Path) -> Result<String, String> {
+    clear_log();
+    let rois = cached_rtstruct(structure).map_err(|error| take_log_or(&error))?;
+    serde_json::to_string(&rois).map_err(|error| format!("failed to serialize ROIs: {error}"))
 }
 
 /// Renders a BEV image (DRR background + aperture overlay) for one beam (or

@@ -455,6 +455,30 @@ async function handleApi (req, res, url) {
     return json(res, JSON.parse(addon.viewerInputs(value.output || '')))
   }
 
+  if (url === '/api/viewer-volume') {
+    try {
+      return json(res, JSON.parse(addon.viewerVolume(value.ctDir || '')))
+    } catch (error) {
+      return json(res, { ok: false, error: String(error) })
+    }
+  }
+
+  if (url === '/api/viewer-dose') {
+    try {
+      return json(res, JSON.parse(addon.viewerDose(value.rtdose || '')))
+    } catch (error) {
+      return json(res, { ok: false, error: String(error) })
+    }
+  }
+
+  if (url === '/api/viewer-rois') {
+    try {
+      return json(res, JSON.parse(addon.viewerRois(value.rtstruct || '')))
+    } catch (error) {
+      return json(res, { ok: false, error: String(error) })
+    }
+  }
+
   if (url === '/api/viewer-slice') {
     const result = JSON.parse(addon.renderSlice(
       value.ctDir || '',

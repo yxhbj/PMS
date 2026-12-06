@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { message, notification, theme } from 'ant-design-vue'
 import { PlusOutlined, EyeOutlined, DeleteOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
+import { decodeVolume, decodeDose, renderSlice, drawSlice } from './viewerRender.js'
 
 const themeConfig = { algorithm: theme.darkAlgorithm }
 
@@ -78,9 +79,9 @@ const viewer = reactive({
   dvh: null,
   bev: null,
   bevUrl: null,
-  sliceUrl: null,
-  coronalUrl: null,
-  sagittalUrl: null,
+  vol: null,
+  dose: null,
+  rois: null,
   sliceIndex: 0,
   coronalIndex: 0,
   sagittalIndex: 0,
@@ -98,6 +99,10 @@ const viewer = reactive({
   level: 40,
   zoom: 1
 })
+
+const axialCanvas = ref(null)
+const coronalCanvas = ref(null)
+const sagittalCanvas = ref(null)
 
 const columns = [
   { title: '数据源', dataIndex: 'source', key: 'source', ellipsis: true },
@@ -377,9 +382,9 @@ async function openResultViewer (row) {
   viewer.dvh = null
   viewer.bev = null
   viewer.bevUrl = null
-  viewer.sliceUrl = null
-  viewer.coronalUrl = null
-  viewer.sagittalUrl = null
+  viewer.vol = null
+  viewer.dose = null
+  viewer.rois = null
   viewer.sliceIndex = 0
   viewer.coronalIndex = Math.max(0, Math.floor(((result.ctRows || 1) - 1) / 2))
   viewer.sagittalIndex = Math.max(0, Math.floor(((result.ctColumns || 1) - 1) / 2))
@@ -474,74 +479,58 @@ function onViewerTab (key) {
 }
 
 async function loadCtImages () {
-  const params = {
-    ctDir: viewer.inputs.ctDir,
-    rtdose: viewer.inputs.rtdose,
-    rtstruct: viewer.inputs.rtstruct,
-    window: viewer.window,
-    level: viewer.level
-  }
-  const [axial, coronal, sagittal] = await Promise.all([
-    api('viewer-slice', { ...params, index: viewer.sliceIndex }),
-    api('viewer-ortho', { ...params, axis: 'coronal', index: viewer.coronalIndex }),
-    api('viewer-ortho', { ...params, axis: 'sagittal', index: viewer.sagittalIndex })
-  ])
-  if (!axial.ok) viewer.error = axial.error
-  else viewer.sliceUrl = 'data:image/png;base64,' + axial.png
-  if (coronal.ok) viewer.coronalUrl = 'data:image/png;base64,' + coronal.png
-  if (sagittal.ok) viewer.sagittalUrl = 'data:image/png;base64,' + sagittal.png
-}
-
-async function loadCtSlice (axis) {
   if (!viewer.inputs || !viewer.inputs.ctDir) return
-  const params = {
-    ctDir: viewer.inputs.ctDir,
-    rtdose: viewer.inputs.rtdose,
-    rtstruct: viewer.inputs.rtstruct,
-    window: viewer.window,
-    level: viewer.level
-  }
-  let result
-  if (axis === 'axial') {
-    result = await api('viewer-slice', { ...params, index: viewer.sliceIndex })
-  } else {
-    result = await api('viewer-ortho', {
-      ...params,
-      axis,
-      index: axis === 'coronal' ? viewer.coronalIndex : viewer.sagittalIndex
-    })
-  }
-  if (result && result.ok) {
-    const url = 'data:image/png;base64,' + result.png
-    if (axis === 'axial') viewer.sliceUrl = url
-    else if (axis === 'coronal') viewer.coronalUrl = url
-    else viewer.sagittalUrl = url
-  }
-}
-
-const ctRenderBusy = { axial: false, coronal: false, sagittal: false }
-const ctRenderDirty = { axial: false, coronal: false, sagittal: false }
-
-function scheduleCtSlice (axis) {
-  if (ctRenderBusy[axis]) {
-    ctRenderDirty[axis] = true
+  if (viewer.vol) {
+    renderAllCt()
     return
   }
-  ctRenderBusy[axis] = true
-  runCtSliceLoop(axis)
+  try {
+    const [volJson, doseJson, roisJson] = await Promise.all([
+      api('viewer-volume', { ctDir: viewer.inputs.ctDir }),
+      viewer.inputs.rtdose ? api('viewer-dose', { rtdose: viewer.inputs.rtdose }) : Promise.resolve(null),
+      viewer.inputs.rtstruct ? api('viewer-rois', { rtstruct: viewer.inputs.rtstruct }) : Promise.resolve(null)
+    ])
+    if (!volJson || !volJson.voxels) {
+      viewer.error = (volJson && volJson.error) || 'CT 体积加载失败'
+      return
+    }
+    viewer.vol = decodeVolume(volJson)
+    viewer.dose = doseJson && doseJson.values ? decodeDose(doseJson) : null
+    viewer.rois = Array.isArray(roisJson) ? roisJson : null
+    await nextTick()
+    renderAllCt()
+  } catch (error) {
+    viewer.error = String(error)
+  }
 }
 
-async function runCtSliceLoop (axis) {
-  try {
-    while (true) {
-      ctRenderDirty[axis] = false
-      await loadCtSlice(axis)
-      if (!ctRenderDirty[axis]) break
-    }
-  } finally {
-    ctRenderBusy[axis] = false
-    ctRenderDirty[axis] = false
+function renderCtCanvas (axis) {
+  if (!viewer.vol) return
+  const state = {
+    vol: viewer.vol,
+    dose: viewer.dose,
+    rois: viewer.rois,
+    window: viewer.window,
+    level: viewer.level
   }
+  const index = axis === 'axial'
+    ? viewer.sliceIndex
+    : axis === 'coronal' ? viewer.coronalIndex : viewer.sagittalIndex
+  const rendered = renderSlice(state, axis, index)
+  const canvas = axis === 'axial'
+    ? axialCanvas.value
+    : axis === 'coronal' ? coronalCanvas.value : sagittalCanvas.value
+  drawSlice(canvas, rendered)
+}
+
+function renderAllCt () {
+  renderCtCanvas('axial')
+  renderCtCanvas('coronal')
+  renderCtCanvas('sagittal')
+}
+
+function scheduleCtSlice (axis) {
+  renderCtCanvas(axis)
 }
 
 async function selectBeam (beam) {
@@ -568,10 +557,14 @@ const wlPresets = [
   { label: '纵隔', window: 350, level: 50 }
 ]
 
-async function applyWlPreset (preset) {
+function applyWlPreset (preset) {
   viewer.window = preset.window
   viewer.level = preset.level
-  await loadViewerTab()
+  renderAllCt()
+}
+
+function applyWlChange () {
+  renderAllCt()
 }
 
 function zoomBy (factor) {
@@ -870,12 +863,12 @@ onBeforeUnmount(() => {
                   <template v-else-if="viewer.tab === 'ct'">
                     <div class="split-layout">
                       <div class="split-main">
-                        <img
-                          v-if="viewer.sliceUrl"
-                          :src="viewer.sliceUrl"
+                        <canvas
+                          v-if="viewer.vol"
+                          ref="axialCanvas"
                           class="panel-img"
                           :style="{ transform: 'scale(' + viewer.zoom + ')' }"
-                        />
+                        ></canvas>
                         <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
                         <div class="canvas-toolbar">
                           <span>层面</span>
@@ -911,7 +904,7 @@ onBeforeUnmount(() => {
                               :min="1"
                               :max="4000"
                               style="flex: 1"
-                              @change="loadViewerTab"
+                              @change="applyWlChange"
                             />
                             <span class="wl-value">{{ viewer.window }}</span>
                           </div>
@@ -922,13 +915,13 @@ onBeforeUnmount(() => {
                               :min="-1024"
                               :max="3071"
                               style="flex: 1"
-                              @change="loadViewerTab"
+                              @change="applyWlChange"
                             />
                             <span class="wl-value">{{ viewer.level }}</span>
                           </div>
                         </div>
                         <div class="split-cell">
-                          <img v-if="viewer.coronalUrl" :src="viewer.coronalUrl" class="panel-img" />
+                          <canvas v-if="viewer.vol" ref="coronalCanvas" class="panel-img" />
                           <span class="mpr-tag">冠状位</span>
                           <div class="cell-toolbar">
                             <a-slider
@@ -942,7 +935,7 @@ onBeforeUnmount(() => {
                           </div>
                         </div>
                         <div class="split-cell">
-                          <img v-if="viewer.sagittalUrl" :src="viewer.sagittalUrl" class="panel-img" />
+                          <canvas v-if="viewer.vol" ref="sagittalCanvas" class="panel-img" />
                           <span class="mpr-tag">矢状位</span>
                           <div class="cell-toolbar">
                             <a-slider
