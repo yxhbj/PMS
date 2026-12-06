@@ -93,7 +93,8 @@ const viewer = reactive({
   dvhMaxDose: null,
   dvhStep: 1.0,
   window: 400,
-  level: 40
+  level: 40,
+  zoom: 1
 })
 
 const columns = [
@@ -384,6 +385,7 @@ async function openResultViewer (row) {
   viewer.cpCount = 0
   viewer.window = 400
   viewer.level = 40
+  viewer.zoom = 1
   viewer.error = ''
   loadViewerTab()
 }
@@ -524,6 +526,14 @@ async function applyWlPreset (preset) {
   viewer.window = preset.window
   viewer.level = preset.level
   await loadViewerTab()
+}
+
+function zoomBy (factor) {
+  viewer.zoom = Math.min(8, Math.max(0.25, Math.round(viewer.zoom * factor * 100) / 100))
+}
+
+function resetZoom () {
+  viewer.zoom = 1
 }
 
 const dvhColumns = [
@@ -814,7 +824,12 @@ onBeforeUnmount(() => {
                   <template v-else-if="viewer.tab === 'ct'">
                     <div class="split-layout">
                       <div class="split-main">
-                        <img v-if="viewer.sliceUrl" :src="viewer.sliceUrl" class="panel-img" />
+                        <img
+                          v-if="viewer.sliceUrl"
+                          :src="viewer.sliceUrl"
+                          class="panel-img"
+                          :style="{ transform: 'scale(' + viewer.zoom + ')' }"
+                        />
                         <a-empty v-else-if="!viewer.loading" description="暂无 CT 切片" />
                         <div class="canvas-toolbar">
                           <span>层面</span>
@@ -822,10 +837,15 @@ onBeforeUnmount(() => {
                             v-model:value="viewer.sliceIndex"
                             :min="0"
                             :max="Math.max(0, (viewer.inputs && viewer.inputs.ctCount ? viewer.inputs.ctCount - 1 : 0))"
-                            style="width: 60%"
+                            style="width: 45%"
                             @change="loadViewerTab"
                           />
                           <span class="slice-count">{{ viewer.sliceIndex + 1 }} / {{ viewer.inputs ? viewer.inputs.ctCount : 0 }}</span>
+                          <span class="zoom-btns">
+                            <a-button size="small" @click="zoomBy(0.8)">－</a-button>
+                            <a-button size="small" type="text" @click="resetZoom">{{ Math.round(viewer.zoom * 100) }}%</a-button>
+                            <a-button size="small" @click="zoomBy(1.25)">＋</a-button>
+                          </span>
                         </div>
                       </div>
                       <div class="split-side">
@@ -876,12 +896,24 @@ onBeforeUnmount(() => {
                   <template v-else-if="viewer.tab === 'bev'">
                     <div class="split-layout">
                       <div class="split-main">
-                        <img v-if="viewer.bevUrl" :src="viewer.bevUrl" class="panel-img" />
+                        <img
+                          v-if="viewer.bevUrl"
+                          :src="viewer.bevUrl"
+                          class="panel-img"
+                          :style="{ transform: 'scale(' + viewer.zoom + ')' }"
+                        />
                         <a-empty v-else-if="!viewer.loading" description="暂无 BEV 图像" />
-                        <div v-if="viewer.cpCount > 1" class="canvas-toolbar">
-                          <a-button size="small" :disabled="viewer.cpIndex <= 0" @click="pageControlPoint(-1)">‹</a-button>
-                          <span class="slice-count">控制点 {{ viewer.cpIndex + 1 }} / {{ viewer.cpCount }}</span>
-                          <a-button size="small" :disabled="viewer.cpIndex >= viewer.cpCount - 1" @click="pageControlPoint(1)">›</a-button>
+                        <div class="canvas-toolbar">
+                          <template v-if="viewer.cpCount > 1">
+                            <a-button size="small" :disabled="viewer.cpIndex <= 0" @click="pageControlPoint(-1)">‹</a-button>
+                            <span class="slice-count">控制点 {{ viewer.cpIndex + 1 }} / {{ viewer.cpCount }}</span>
+                            <a-button size="small" :disabled="viewer.cpIndex >= viewer.cpCount - 1" @click="pageControlPoint(1)">›</a-button>
+                          </template>
+                          <span class="zoom-btns">
+                            <a-button size="small" @click="zoomBy(0.8)">－</a-button>
+                            <a-button size="small" type="text" @click="resetZoom">{{ Math.round(viewer.zoom * 100) }}%</a-button>
+                            <a-button size="small" @click="zoomBy(1.25)">＋</a-button>
+                          </span>
                         </div>
                       </div>
                       <div class="split-side">
@@ -1097,8 +1129,10 @@ body {
 .viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .viewer-error { margin-bottom: 0.5rem; }
 .slice-count { color: #e6edf3; font-size: 0.82rem; white-space: nowrap; }
+.zoom-btns { display: inline-flex; align-items: center; gap: 0.2rem; margin-left: 0.3rem; }
+.zoom-btns .ant-btn { padding: 0 0.45rem; }
 .split-layout { flex: 1; min-height: 0; display: flex; gap: 0.5rem; }
-.split-main { flex: 0 0 auto; height: 100%; aspect-ratio: 1 / 1; position: relative; display: flex; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; }
+.split-main { flex: 0 0 auto; height: 100%; aspect-ratio: 1 / 1; position: relative; display: flex; overflow: hidden; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; }
 .split-side { flex: 1 1 auto; min-width: 240px; display: flex; flex-direction: column; gap: 0.5rem; overflow: auto; }
 .split-cell { flex: 1; min-height: 0; position: relative; display: flex; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; }
 .canvas-toolbar {
