@@ -26,6 +26,10 @@ const tasks = ref([])
 
 const leftTab = ref('sources')
 
+const selectedSourceId = ref(null)
+const selectedTaskId = ref(null)
+const selectedResultPath = ref(null)
+
 const sources = ref([])
 const sourceFormVisible = ref(false)
 const sourceForm = reactive({ name: '', tps: 'pinnacle', path: '', data: '', output: '' })
@@ -58,7 +62,7 @@ const columns = [
   { title: '数据源', dataIndex: 'source', key: 'source', ellipsis: true },
   { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 90 },
   { title: '状态', key: 'status', width: 90 },
-  { title: '操作', key: 'action', width: 120 }
+  { title: '操作', key: 'action', width: 90 }
 ]
 
 const sourceColumns = [
@@ -96,7 +100,13 @@ async function refreshTasks () {
   tasks.value = await api('list-tasks')
   if (rightPanel.mode === 'task' && rightPanel.task) {
     const active = tasks.value.find((task) => task.id === rightPanel.task.id)
-    if (active) rightPanel.task = active
+    if (active) {
+      rightPanel.task = active
+    } else {
+      selectedTaskId.value = null
+      rightPanel.mode = 'empty'
+      rightPanel.task = null
+    }
   }
 }
 
@@ -160,6 +170,14 @@ async function addSource () {
 
 async function removeSource (source) {
   sources.value = await api('remove-source', { id: source.id })
+  if (selectedSourceId.value === source.id) {
+    selectedSourceId.value = null
+    if (rightPanel.mode === 'source' && rightPanel.source && rightPanel.source.id === source.id) {
+      rightPanel.mode = 'empty'
+      rightPanel.source = null
+      rightPanel.patients = []
+    }
+  }
 }
 
 async function refreshResults () {
@@ -181,10 +199,18 @@ const resultRows = computed(() => {
 async function removeTask (task) {
   if (task.status === 'running') return
   await api('remove-task', { taskId: task.id })
+  if (selectedTaskId.value === task.id) {
+    selectedTaskId.value = null
+    if (rightPanel.mode === 'task' && rightPanel.task && rightPanel.task.id === task.id) {
+      rightPanel.mode = 'empty'
+      rightPanel.task = null
+    }
+  }
   await refreshTasks()
 }
 
 function selectSource (source) {
+  selectedSourceId.value = source.id
   rightPanel.mode = 'source'
   rightPanel.source = source
   rightPanel.patients = []
@@ -208,27 +234,14 @@ async function loadPatients (source) {
 }
 
 function selectTask (task) {
+  selectedTaskId.value = task.id
   rightPanel.mode = 'task'
   rightPanel.task = task
 }
 
-async function openViewer (task) {
-  rightPanel.mode = 'viewer'
-  viewer.task = task
-  viewer.tab = 'ct'
-  viewer.inputs = null
-  viewer.dvh = null
-  viewer.bev = null
-  viewer.bevUrl = null
-  viewer.sliceUrl = null
-  viewer.sliceIndex = 0
-  viewer.error = ''
-  viewer.inputs = await api('viewer-inputs', { output: task.output })
-  loadViewerTab()
-}
-
 async function openResultViewer (row) {
   const result = row.result
+  selectedResultPath.value = result.path
   rightPanel.mode = 'viewer'
   viewer.task = { source: result.path }
   viewer.tab = 'ct'
@@ -246,6 +259,31 @@ async function openResultViewer (row) {
   viewer.sliceIndex = 0
   viewer.error = ''
   loadViewerTab()
+}
+
+function onLeftTabChange (key) {
+  if (key === 'sources') {
+    if (selectedSourceId.value) {
+      const source = sources.value.find((item) => item.id === selectedSourceId.value)
+      if (source) { selectSource(source); return }
+    }
+    if (sources.value.length) { selectSource(sources.value[0]); return }
+    rightPanel.mode = 'empty'
+  } else if (key === 'tasks') {
+    if (selectedTaskId.value) {
+      const task = tasks.value.find((item) => item.id === selectedTaskId.value)
+      if (task) { selectTask(task); return }
+    }
+    if (tasks.value.length) { selectTask(tasks.value[0]); return }
+    rightPanel.mode = 'empty'
+  } else if (key === 'results') {
+    if (selectedResultPath.value) {
+      const row = resultRows.value.find((item) => item.result.path === selectedResultPath.value)
+      if (row) { openResultViewer(row); return }
+    }
+    if (resultRows.value.length) { openResultViewer(resultRows.value[0]); return }
+    rightPanel.mode = 'empty'
+  }
 }
 
 async function loadViewerTab () {
@@ -378,7 +416,7 @@ onBeforeUnmount(() => {
     <div class="layout">
       <div class="left">
         <a-card class="panel left-panel" :bordered="false">
-          <a-tabs v-model:activeKey="leftTab" size="small">
+          <a-tabs v-model:activeKey="leftTab" size="small" @change="onLeftTabChange">
             <a-tab-pane key="sources" tab="数据源">
               <div class="toolbar">
                 <a-button type="primary" ghost @click="openSourceForm">
@@ -427,16 +465,6 @@ onBeforeUnmount(() => {
                   </template>
                   <template v-else-if="column.key === 'action'">
                     <a-space>
-                      <a-tooltip title="查看 CT / DVH / BEV">
-                        <a-button
-                          size="small"
-                          type="text"
-                          :disabled="record.status !== 'success'"
-                          @click.stop="openViewer(record)"
-                        >
-                          <template #icon><PictureOutlined /></template>
-                        </a-button>
-                      </a-tooltip>
                       <a-tooltip title="查看日志">
                         <a-button size="small" type="text" @click.stop="selectTask(record)">
                           <template #icon><EyeOutlined /></template>
