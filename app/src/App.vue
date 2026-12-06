@@ -440,7 +440,7 @@ const dvhSvg = computed(() => {
   const results = (viewer.dvh && viewer.dvh.results) || []
   if (!results.length) return ''
   const W = 760
-  const H = 480
+  const H = 640
   const padL = 62
   const padB = 46
   const padT = 18
@@ -857,5 +857,5 @@ body {
 .viewer-body { margin-top: 1rem; }
 .drr-toolbar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
 .slice-count { color: #8b949e; font-size: 0.82rem; }
-.drr-img { width: 100%; max-width: 520px; border-radius: 6px; border: 1px solid #30363d; }
+.drr-img { width: 100%; border-radius: 6px; border: 1px solid #30363d; }
 </style>
