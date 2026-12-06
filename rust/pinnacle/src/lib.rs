@@ -26,7 +26,7 @@ pub use header::{parse_image_info, ImageHeader, ImageInfoEntry};
 pub use image::ImageSet;
 pub use machine::{parse_machine_file, LeafPairGeometry, Machine};
 pub use points::{parse_points_file, PoiRecord};
-pub use roi::{parse_roi_file, Curve, RoiRecord};
+pub use roi::{parse_roi_file, roi_color_rgb, Curve, RoiRecord};
 pub use source::{detect_source, PatientSource};
 pub use trial::{parse_trial_file, Beam, ControlPoint, DoseGridSpec, Prescription, TrialPlan};
 

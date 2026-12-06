@@ -123,6 +123,42 @@ fn strip_quotes(value: &str) -> String {
     value.to_string()
 }
 
+/// Maps a Pinnacle `plan.roi` color name to an RGB triple. The palette follows
+/// the vendor's native export colors; unknown names return `None` so they are
+/// not silently approximated with a CSS/X11 lookup.
+pub fn roi_color_rgb(name: &str) -> Option<[u8; 3]> {
+    let value = match name.to_ascii_lowercase().as_str() {
+        "red" => [255, 0, 0],
+        "blue" => [0, 0, 255],
+        "green" => [0, 255, 0],
+        "purple" => [255, 0, 255],
+        "yellow" => [255, 255, 0],
+        "orange" => [255, 150, 0],
+        "skyblue" => [0, 255, 255],
+        "brown" => [165, 80, 65],
+        "olive" => [165, 161, 55],
+        "lightblue" => [0, 128, 255],
+        "maroon" => [180, 30, 30],
+        "tomato" => [255, 83, 76],
+        "lavender" => [200, 180, 255],
+        "khaki" => [240, 230, 140],
+        "skin" => [255, 200, 150],
+        "seashell" => [255, 228, 196],
+        "yellowgreen" => [192, 255, 0],
+        "forest" => [34, 139, 34],
+        "slateblue" => [128, 0, 255],
+        "grey" => [192, 192, 192],
+        "aquamarine" => [127, 255, 212],
+        "lightorange" => [255, 192, 0],
+        "steelblue" => [70, 130, 180],
+        "teal" => [0, 160, 160],
+        "greyscale" => [255, 255, 255],
+        "spectrum" => [0, 0, 0],
+        _ => return None,
+    };
+    Some(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

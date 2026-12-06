@@ -144,6 +144,7 @@ pub fn read_rtstruct(path: &std::path::Path) -> Result<Vec<Roi>, String> {
         {
             let number = read_int(item, dicom_dictionary_std::tags::REFERENCED_ROI_NUMBER)?;
             let name = names.get(&number).cloned().unwrap_or_default();
+            let color = read_roi_color(item);
             let mut contours = Vec::new();
             if let Ok(contour_element) = item.element(dicom_dictionary_std::tags::CONTOUR_SEQUENCE)
             {
@@ -163,6 +164,7 @@ pub fn read_rtstruct(path: &std::path::Path) -> Result<Vec<Roi>, String> {
                 name,
                 number: number as u32,
                 contours,
+                color,
             });
         }
     }
@@ -175,4 +177,19 @@ fn cross(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
+}
+
+/// Reads the retired DICOM `ROIDisplayColor` (3006,002A) triple, when present.
+fn read_roi_color(object: &InMemDicomObject) -> Option<[u8; 3]> {
+    const ROI_DISPLAY_COLOR: dicom_core::Tag = dicom_core::Tag(0x3006, 0x002a);
+    let values = object
+        .element(ROI_DISPLAY_COLOR)
+        .ok()?
+        .to_multi_int::<i32>()
+        .ok()?;
+    if values.len() >= 3 {
+        Some([values[0] as u8, values[1] as u8, values[2] as u8])
+    } else {
+        None
+    }
 }

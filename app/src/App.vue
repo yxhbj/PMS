@@ -408,14 +408,19 @@ const dvhSvg = computed(() => {
   const x = (d) => padL + (d / maxDose) * (W - padL - padR)
   const y = (v) => padT + (1 - v) * (H - padT - padB)
   const colors = ['#58a6ff', '#3fb950', '#f0883e', '#d2a8ff', '#ff7b72', '#79c0ff']
+  const colorOf = (r, i) => {
+    const c = r.color
+    if (c && c.length === 3) return `rgb(${c[0]},${c[1]},${c[2]})`
+    return colors[i % colors.length]
+  }
   let polylines = ''
   results.forEach((r, i) => {
     const pts = r.cumulative.map((p) => `${x(p.dose).toFixed(1)},${y(p.volume).toFixed(1)}`).join(' ')
-    polylines += `<polyline points="${pts}" fill="none" stroke="${colors[i % colors.length]}" stroke-width="2"/>`
+    polylines += `<polyline points="${pts}" fill="none" stroke="${colorOf(r, i)}" stroke-width="2"/>`
   })
   let legend = ''
   results.forEach((r, i) => {
-    legend += `<text x="${padL + 2}" y="${padT + 14 + i * 18}" font-size="13" fill="${colors[i % colors.length]}">${r.roi_name} — D98=${r.d98.toFixed(2)} D95=${r.d95.toFixed(2)} D50=${r.d50.toFixed(2)} D2=${r.d2.toFixed(2)} Gy</text>`
+    legend += `<text x="${padL + 2}" y="${padT + 14 + i * 18}" font-size="13" fill="${colorOf(r, i)}">${r.roi_name} — D98=${r.d98.toFixed(2)} D95=${r.d95.toFixed(2)} D50=${r.d50.toFixed(2)} D2=${r.d2.toFixed(2)} Gy</text>`
   })
   let yTicks = ''
   for (let f = 0; f <= 1.0001; f += 0.2) {

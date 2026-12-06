@@ -47,7 +47,7 @@ pub fn render_ct_slice(
             if !roi_filter.is_empty() && !roi_filter.iter().any(|name| name == &roi.name) {
                 continue;
             }
-            let color = roi_color(roi_index);
+            let color = roi.color.unwrap_or_else(|| roi_color(roi_index));
             for contour in &roi.contours {
                 overlay_contour(&mut rgba, volume, contour, z_mm, tolerance, color);
             }

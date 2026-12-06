@@ -1449,7 +1449,13 @@ fn run_pinnacle_rtstruct(
         structure_entries.push(dicom::StructureEntry {
             roi_number,
             roi_name: roi.name.clone(),
-            roi_display_color: None,
+            roi_display_color: pinnacle::roi_color_rgb(&roi.color).map(|color| {
+                vec![
+                    i32::from(color[0]),
+                    i32::from(color[1]),
+                    i32::from(color[2]),
+                ]
+            }),
             generation_algorithm: String::new(),
             referenced_frame_of_reference_uid: frame_of_reference_uid.clone(),
             roi_volume: None,

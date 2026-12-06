@@ -22,6 +22,9 @@ pub struct Roi {
     pub name: String,
     pub number: u32,
     pub contours: Vec<Contour>,
+    /// DICOM ROIDisplayColor, when present in the source RTSTRUCT.
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,6 +75,9 @@ pub struct DvhPoint {
 pub struct DvhResult {
     pub roi_name: String,
     pub roi_number: u32,
+    /// DICOM ROIDisplayColor, when present.
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
     /// ROI volume in cubic centimetres.
     pub volume_cc: f64,
     pub min_dose: f64,
@@ -202,6 +208,7 @@ pub fn compute_dvh(grid: &DoseGrid, roi: &Roi, params: &DvhParams) -> Result<Dvh
     Ok(DvhResult {
         roi_name: roi.name.clone(),
         roi_number: roi.number,
+        color: roi.color,
         volume_cc: total_volume_mm3 / 1000.0,
         min_dose,
         max_dose,
@@ -325,6 +332,7 @@ mod tests {
                     [0.0, 2.0, 0.0],
                 ],
             }],
+            color: None,
         }
     }
 
@@ -362,6 +370,7 @@ mod tests {
                     [100.0, 101.0, 100.0],
                 ],
             }],
+            color: None,
         };
         assert!(compute_dvh(&grid, &roi, &DvhParams::default()).is_err());
     }
