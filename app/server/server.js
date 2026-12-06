@@ -1,6 +1,11 @@
-// PMS Node service: serves the built Vue UI and exposes the task queue and
-// viewer API, driving the Rust kernels through the N-API addon
+// PMS Node service: serves the built Vue UI and exposes the conversion task
+// queue and viewer API, driving the Rust kernels through the N-API addon
 // (node_addon.node). Run with `npm start` (no .exe involved).
+//
+// Queue model (mirrors PMS): a conversion TASK is the whole source -> output
+// job; each patient/archive is an ITEM under that task. Tasks run FIFO, one at
+// a time; a task's items run concurrently (PMS_CONCURRENCY workers). Tasks and
+// items persist in SQLite and resume after a restart.
 import http from 'http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,23 +39,47 @@ db.exec(`
     output TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
-  CREATE TABLE IF NOT EXISTS tasks (
+  CREATE TABLE IF NOT EXISTS conversion_tasks (
     id TEXT PRIMARY KEY,
-    source TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    source TEXT NOT NULL DEFAULT '',
     data TEXT NOT NULL DEFAULT '',
-    output TEXT NOT NULL,
-    tps TEXT NOT NULL,
+    output TEXT NOT NULL DEFAULT '',
+    tps TEXT NOT NULL DEFAULT 'pinnacle',
     plan_id TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL,
-    log TEXT NOT NULL DEFAULT '',
-    files TEXT NOT NULL DEFAULT '[]',
+    total INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    finished_at TEXT
+    started_at TEXT,
+    finished_at TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
   );
+  CREATE TABLE IF NOT EXISTS conversion_task_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id TEXT NOT NULL,
+    item_index INTEGER NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    output TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    updated_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(task_id, item_index)
+  );
+  CREATE INDEX IF NOT EXISTS idx_conversion_items_queue ON conversion_task_items(task_id, status, item_index);
 `)
-// Workers do not survive a restart: re-enqueue any task that was left in
-// 'running' state so the queue resumes where it left off.
-db.prepare("UPDATE tasks SET status = 'queued', log = '等待重新执行（服务曾重启）' WHERE status = 'running'").run()
+
+// Move the previous flat `tasks` table out of the way (kept for reference).
+const hasOldTasks = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tasks'").get()
+const hasNewTasks = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversion_tasks'").get()
+if (hasOldTasks && !hasNewTasks) {
+  db.exec('ALTER TABLE tasks RENAME TO tasks_legacy')
+}
 
 // One-time migration from the previous JSON store (sources.json) to SQLite.
 const LEGACY_SOURCES_FILE = path.join(__dirname, 'sources.json')
@@ -85,14 +114,35 @@ function newId () {
 function rowToTask (row) {
   return {
     id: row.id,
-    source: row.source,
-    data: row.data,
-    output: row.output,
-    tps: row.tps,
-    planId: row.plan_id,
+    name: row.name || '',
     status: row.status,
-    log: row.log,
-    files: JSON.parse(row.files || '[]')
+    source: row.source || '',
+    data: row.data || '',
+    output: row.output || '',
+    tps: row.tps || '',
+    planId: row.plan_id || '',
+    total: Number(row.total) || 0,
+    completed: Number(row.completed) || 0,
+    failed: Number(row.failed) || 0,
+    skipped: Number(row.skipped) || 0,
+    error: row.error || '',
+    created_at: row.created_at,
+    started_at: row.started_at || null,
+    finished_at: row.finished_at || null
+  }
+}
+
+function rowToItem (row) {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    itemIndex: row.item_index,
+    name: row.name || '',
+    source: row.source || '',
+    output: row.output || '',
+    status: row.status,
+    attempts: Number(row.attempts) || 0,
+    error: row.error || ''
   }
 }
 
@@ -111,18 +161,28 @@ function removeSourceById (id) {
   return listSources()
 }
 
-function listTasks () {
-  return db.prepare('SELECT * FROM tasks ORDER BY rowid').all().map(rowToTask)
+function createConversionTask ({ name, source, data, output, tps, planId, items }) {
+  const id = newId()
+  db.prepare('INSERT INTO conversion_tasks (id, name, status, source, data, output, tps, plan_id, total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, name || '', 'queued', source, data || '', output, tps, planId || '', items.length)
+  const insertItem = db.prepare('INSERT INTO conversion_task_items (task_id, item_index, name, source, output) VALUES (?, ?, ?, ?, ?)')
+  items.forEach((item, index) => {
+    insertItem.run(id, index, item.name || '', item.source || '', item.output || '')
+  })
+  return { id, total: items.length }
 }
 
-function insertTask (task) {
-  db.prepare('INSERT INTO tasks (id, source, data, output, tps, plan_id, status, log, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(task.id, task.source, task.data, task.output, task.tps, task.planId, task.status, task.log, JSON.stringify(task.files || []))
+function listConversionTasks () {
+  return db.prepare('SELECT * FROM conversion_tasks ORDER BY rowid').all().map(rowToTask)
 }
 
-function getTask (id) {
-  const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id)
+function getConversionTask (id) {
+  const row = db.prepare('SELECT * FROM conversion_tasks WHERE id = ?').get(id)
   return row ? rowToTask(row) : null
+}
+
+function listConversionItems (taskId) {
+  return db.prepare('SELECT * FROM conversion_task_items WHERE task_id = ? ORDER BY item_index').all(taskId).map(rowToItem)
 }
 
 function setTask (id, fields) {
@@ -134,29 +194,107 @@ function setTask (id, fields) {
   }
   if (!sets.length) return
   values.push(id)
-  db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values)
+  db.prepare(`UPDATE conversion_tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values)
 }
 
-function deleteTask (id) {
-  db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+function refreshTaskCounters (taskId) {
+  const row = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM conversion_task_items WHERE task_id = ? AND status = 'completed') AS completed,
+      (SELECT COUNT(*) FROM conversion_task_items WHERE task_id = ? AND status = 'failed') AS failed,
+      (SELECT COUNT(*) FROM conversion_task_items WHERE task_id = ? AND status = 'skipped') AS skipped
+  `).get(taskId, taskId, taskId)
+  db.prepare("UPDATE conversion_tasks SET completed = ?, failed = ?, skipped = ?, updated_at = ? WHERE id = ?")
+    .run(row.completed, row.failed, row.skipped, new Date().toISOString(), taskId)
+}
+
+function settleTaskIfDone (taskId) {
+  const remaining = db.prepare("SELECT COUNT(*) AS n FROM conversion_task_items WHERE task_id = ? AND status IN ('queued','running')").get(taskId).n
+  if (remaining > 0) return null
+  refreshTaskCounters(taskId)
+  const task = getConversionTask(taskId)
+  const status = task.failed > 0 ? 'failed' : 'completed'
+  setTask(taskId, {
+    status,
+    error: task.failed > 0 ? `${task.failed} 项转换失败` : null,
+    finished_at: new Date().toISOString()
+  })
+  return getConversionTask(taskId)
+}
+
+function recoverConversionTasks () {
+  // Interrupted items go back to queued; tasks left running/queued go back to
+  // queued with recomputed counters so the queue resumes where it stopped.
+  db.prepare("UPDATE conversion_task_items SET status = 'queued', error = '' WHERE status = 'running'").run()
+  const tasks = db.prepare("SELECT id FROM conversion_tasks WHERE status IN ('running','queued')").all()
+  for (const row of tasks) {
+    refreshTaskCounters(row.id)
+    db.prepare("UPDATE conversion_tasks SET status = 'queued', error = NULL, finished_at = NULL WHERE id = ?").run(row.id)
+  }
 }
 
 // ---- conversion queue ----
-// Conversions run with bounded parallelism (a few worker threads at a time).
-// Queued tasks persist in SQLite, so after a service restart any task left in
-// 'running' is re-enqueued and the queue resumes; completed patients stay done.
 const MAX_CONCURRENCY = Math.max(1, Number(process.env.PMS_CONCURRENCY) || 2)
-const activeWorkers = new Set()
+let runningTaskId = null
+const activeItems = new Set()
 
 function pumpQueue () {
-  while (activeWorkers.size < MAX_CONCURRENCY) {
-    const next = db.prepare("SELECT * FROM tasks WHERE status = 'queued' ORDER BY rowid LIMIT 1").get()
-    if (!next) break
-    const task = rowToTask(next)
-    activeWorkers.add(task.id)
-    setTask(task.id, { status: 'running', log: '', files: '[]' })
-    startConversion(task)
+  if (runningTaskId) return
+  const next = db.prepare("SELECT * FROM conversion_tasks WHERE status = 'queued' ORDER BY rowid LIMIT 1").get()
+  if (!next) return
+  runningTaskId = next.id
+  setTask(next.id, { status: 'running', started_at: new Date().toISOString() })
+  pumpItems(next.id)
+}
+
+function pumpItems (taskId) {
+  const task = getConversionTask(taskId)
+  if (!task || task.status !== 'running') return
+  while (activeItems.size < MAX_CONCURRENCY) {
+    const item = claimItem(taskId)
+    if (!item) break
+    activeItems.add(item.id)
+    runItem(taskId, item)
   }
+}
+
+function claimItem (taskId) {
+  const row = db.prepare("SELECT * FROM conversion_task_items WHERE task_id = ? AND status = 'queued' ORDER BY item_index LIMIT 1").get(taskId)
+  if (!row) return null
+  const updated = db.prepare("UPDATE conversion_task_items SET status = 'running', attempts = attempts + 1 WHERE id = ? AND status = 'queued'").run(row.id)
+  if (updated.changes !== 1) return null
+  return rowToItem({ ...row, status: 'running', attempts: Number(row.attempts) + 1 })
+}
+
+function runItem (taskId, item) {
+  const task = getConversionTask(taskId)
+  const worker = new Worker(path.join(__dirname, 'convert-worker.js'), {
+    workerData: { taskId, itemId: item.id, tps: task.tps, source: item.source, data: task.data || null, planId: task.planId || null, output: item.output }
+  })
+  let settled = false
+  const settle = (status, error) => {
+    if (settled) return
+    settled = true
+    db.prepare('UPDATE conversion_task_items SET status = ?, error = ? WHERE id = ?').run(status, error || '', item.id)
+    worker.terminate()
+    activeItems.delete(item.id)
+    refreshTaskCounters(taskId)
+    const finished = settleTaskIfDone(taskId)
+    if (finished) {
+      runningTaskId = null
+      pumpQueue()
+    } else {
+      pumpItems(taskId)
+    }
+  }
+  worker.on('message', (result) => {
+    if (result && result.ok) settle('completed', '')
+    else settle('failed', (result && result.error) || 'conversion failed')
+  })
+  worker.on('error', (error) => settle('failed', String(error)))
+  worker.on('exit', (code) => {
+    if (code !== 0 && !settled) settle('failed', `worker exited with code ${code}`)
+  })
 }
 
 function readBody (req) {
@@ -208,40 +346,6 @@ function serveStatic (req, res) {
   fs.createReadStream(file).pipe(res)
 }
 
-function startConversion (task) {
-  const { id, tps, source, data, planId, output } = task
-  const worker = new Worker(path.join(__dirname, 'convert-worker.js'), {
-    workerData: { taskId: id, tps, source, data: data || null, planId: planId || null, output }
-  })
-  let settled = false
-  const settle = (fields) => {
-    if (settled) return
-    settled = true
-    setTask(id, { ...fields, finished_at: new Date().toISOString() })
-    worker.terminate()
-    activeWorkers.delete(id)
-    pumpQueue()
-  }
-  worker.on('message', (result) => {
-    if (result.ok) {
-      settle({ status: 'success', log: `converted to ${output}`, files: JSON.stringify(result.files || []) })
-    } else {
-      settle({ status: 'error', log: result.error || 'conversion failed', files: JSON.stringify(result.files || []) })
-    }
-  })
-  worker.on('error', (error) => {
-    settle({ status: 'error', log: String(error) })
-  })
-  worker.on('exit', (code) => {
-    if (code !== 0 && !settled) {
-      const current = getTask(id)
-      if (current && current.status === 'running') {
-        settle({ status: 'error', log: `conversion worker exited with code ${code}` })
-      }
-    }
-  })
-}
-
 async function handleApi (req, res, url) {
   const body = await readBody(req)
   let value = {}
@@ -254,65 +358,52 @@ async function handleApi (req, res, url) {
     if (!source) return json(res, { error: 'missing source' }, 400)
     if (!output) return json(res, { error: 'missing output' }, 400)
 
-    // Expand a Pinnacle folder source into one queued task per patient/archive
-    // so the queue is granular and can resume per patient after interruption.
+    // Expand a Pinnacle folder source into one item per patient/archive.
     let units = []
     if (tps === 'pinnacle') {
       try {
         const parsed = JSON.parse(addon.listSourcePatients('pinnacle', source, null))
         if (Array.isArray(parsed)) units = parsed
-      } catch { /* fall back to a single task */ }
+      } catch { /* fall back to a single item */ }
     }
 
-    const ids = []
+    let items
     if (units.length) {
       const multi = units.length > 1
-      for (const unit of units) {
-        const name = unit.name || 'source'
-        const task = {
-          id: newId(),
-          source: unit.path || source,
-          data: value.data || '',
-          output: multi ? path.join(output, name) : output,
-          tps,
-          planId: value.planId || '',
-          status: 'queued',
-          log: '',
-          files: []
-        }
-        insertTask(task)
-        ids.push(task.id)
-      }
+      items = units.map((unit) => ({
+        name: unit.name || 'source',
+        source: unit.path || source,
+        output: multi ? path.join(output, unit.name || 'source') : output
+      }))
     } else {
-      const task = {
-        id: newId(),
-        source,
-        data: value.data || '',
-        output,
-        tps,
-        planId: value.planId || '',
-        status: 'queued',
-        log: '',
-        files: []
-      }
-      insertTask(task)
-      ids.push(task.id)
+      items = [{ name: path.basename(source), source, output }]
     }
+
+    const task = createConversionTask({
+      name: path.basename(source),
+      source,
+      data: value.data || '',
+      output,
+      tps,
+      planId: value.planId || '',
+      items
+    })
     pumpQueue()
-    return json(res, { ids })
+    return json(res, { id: task.id, total: task.total })
   }
 
   if (url === '/api/list-tasks') {
-    return json(res, listTasks())
+    const tasks = listConversionTasks().map((task) => ({ ...task, items: listConversionItems(task.id) }))
+    return json(res, tasks)
   }
 
   if (url === '/api/remove-task') {
-    const task = getTask(value.taskId)
-    if (task && task.status !== 'running') {
-      deleteTask(value.taskId)
-      return json(res, true)
-    }
-    return json(res, false)
+    const task = getConversionTask(value.taskId)
+    if (!task) return json(res, false)
+    if (task.status === 'running') return json(res, false)
+    db.prepare('DELETE FROM conversion_task_items WHERE task_id = ?').run(value.taskId)
+    db.prepare('DELETE FROM conversion_tasks WHERE id = ?').run(value.taskId)
+    return json(res, true)
   }
 
   if (url === '/api/viewer-inputs') {
@@ -382,13 +473,16 @@ async function handleApi (req, res, url) {
 
   if (url === '/api/list-results') {
     const results = []
-    for (const task of listTasks()) {
-      if (task.status !== 'success') continue
+    const items = db.prepare("SELECT * FROM conversion_task_items WHERE status = 'completed' ORDER BY task_id, item_index").all().map(rowToItem)
+    for (const item of items) {
+      const task = getConversionTask(item.taskId)
       let sets = []
       try {
-        sets = JSON.parse(addon.listResultSets(task.output))
+        sets = JSON.parse(addon.listResultSets(item.output))
       } catch { /* ignore */ }
-      results.push({ taskId: task.id, source: task.source, tps: task.tps, output: task.output, results: sets })
+      if (sets.length) {
+        results.push({ taskId: item.taskId, source: item.name, tps: task ? task.tps : '', output: item.output, results: sets })
+      }
     }
     return json(res, results)
   }
@@ -418,4 +512,5 @@ server.listen(port, '127.0.0.1', () => {
 })
 
 // Resume any queued tasks left over from a previous run.
+recoverConversionTasks()
 pumpQueue()

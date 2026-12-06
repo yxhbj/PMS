@@ -18,8 +18,17 @@ const tpsOptions = [
 const statusMeta = {
   queued: { label: '排队中', color: 'default' },
   running: { label: '转换中', color: 'processing' },
-  success: { label: '成功', color: 'success' },
-  error: { label: '失败', color: 'error' }
+  completed: { label: '已完成', color: 'success' },
+  failed: { label: '失败', color: 'error' },
+  cancelled: { label: '已取消', color: 'warning' }
+}
+
+const itemStatusMeta = {
+  queued: { label: '排队中', color: 'default' },
+  running: { label: '转换中', color: 'processing' },
+  completed: { label: '成功', color: 'success' },
+  failed: { label: '失败', color: 'error' },
+  skipped: { label: '跳过', color: 'warning' }
 }
 
 const tasks = ref([])
@@ -60,8 +69,9 @@ const viewer = reactive({
 
 const columns = [
   { title: '数据源', dataIndex: 'source', key: 'source', ellipsis: true },
-  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 90 },
+  { title: 'TPS', dataIndex: 'tps', key: 'tps', width: 80 },
   { title: '状态', key: 'status', width: 90 },
+  { title: '进度', key: 'progress', width: 110 },
   { title: '操作', key: 'action', width: 90 }
 ]
 
@@ -96,6 +106,10 @@ function statusOf (task) {
   return statusMeta[task.status] || { label: task.status, color: 'default' }
 }
 
+function itemStatusOf (item) {
+  return itemStatusMeta[item.status] || { label: item.status, color: 'default' }
+}
+
 function shortName (p) {
   const parts = String(p || '').split(/[\\/]/)
   return parts[parts.length - 1] || p
@@ -105,12 +119,20 @@ const prevStatus = ref({})
 
 const queueSummary = computed(() => {
   const list = tasks.value
-  const total = list.length
-  const done = list.filter((t) => t.status === 'success').length
-  const failed = list.filter((t) => t.status === 'error').length
-  const running = list.filter((t) => t.status === 'running').length
-  const queued = list.filter((t) => t.status === 'queued').length
-  const percent = total ? Math.round((done / total) * 100) : 0
+  let total = 0
+  let done = 0
+  let failed = 0
+  let running = 0
+  let queued = 0
+  for (const task of list) {
+    total += task.total || 0
+    done += task.completed || 0
+    failed += task.failed || 0
+    running += task.status === 'running' ? 1 : 0
+    queued += task.status === 'queued' ? 1 : 0
+  }
+  const settled = done + failed
+  const percent = total ? Math.round((settled / total) * 100) : 0
   return { total, done, failed, running, queued, percent }
 })
 
@@ -122,15 +144,15 @@ async function refreshTasks () {
     after[task.id] = task.status
     const old = before[task.id]
     if (old && old !== task.status) {
-      if (task.status === 'success') {
+      if (task.status === 'completed') {
         notification.success({
-          message: '转换成功',
-          description: shortName(task.source)
+          message: '转换完成',
+          description: `${shortName(task.source)}（${task.completed}/${task.total}）`
         })
-      } else if (task.status === 'error') {
+      } else if (task.status === 'failed') {
         notification.error({
           message: '转换失败',
-          description: `${shortName(task.source)}\n${task.log || ''}`,
+          description: `${shortName(task.source)}\n${task.error || ''}`,
           duration: 0
         })
       }
@@ -168,10 +190,10 @@ async function convertSource (source) {
     data: source.data || ''
   })
   await refreshTasks()
-  const count = (result.ids || []).length || 1
+  const count = (result && result.total) || 1
   leftTab.value = 'tasks'
   onLeftTabChange('tasks')
-  message.success(`已加入 ${count} 个转换任务到队列`)
+  message.success(`已加入转换队列：${count} 个患者`)
 }
 
 async function pickSourceNative (target, kind) {
@@ -513,9 +535,13 @@ onBeforeUnmount(() => {
                   <template v-else-if="column.key === 'status'">
                     <a-tag :color="statusOf(record).color">{{ statusOf(record).label }}</a-tag>
                   </template>
+                  <template v-else-if="column.key === 'progress'">
+                    <span>{{ record.completed + record.failed }}/{{ record.total }}</span>
+                    <span v-if="record.failed" class="task-failed-count"> 失败 {{ record.failed }}</span>
+                  </template>
                   <template v-else-if="column.key === 'action'">
                     <a-space>
-                      <a-tooltip title="查看日志">
+                      <a-tooltip title="查看详情 / 日志">
                         <a-button size="small" type="text" @click.stop="selectTask(record)">
                           <template #icon><EyeOutlined /></template>
                         </a-button>
@@ -589,16 +615,29 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else-if="rightPanel.mode === 'task'">
-            <div class="right-title">任务日志</div>
+            <div class="right-title">转换任务</div>
             <div class="detail-source">{{ rightPanel.task.source }}</div>
-            <div v-if="rightPanel.task.data" class="detail-source">数据路径：{{ rightPanel.task.data }}</div>
-            <pre class="log">{{ rightPanel.task.log || '(无输出)' }}</pre>
-            <template v-if="rightPanel.task.files && rightPanel.task.files.length">
-              <div class="files-title">输出文件（{{ rightPanel.task.files.length }}）</div>
-              <ul class="files">
-                <li v-for="file in rightPanel.task.files" :key="file">{{ file }}</li>
-              </ul>
-            </template>
+            <div v-if="rightPanel.task.output" class="detail-source">输出目录：{{ rightPanel.task.output }}</div>
+            <div class="queue-summary">
+              进度 {{ rightPanel.task.completed + rightPanel.task.failed }}/{{ rightPanel.task.total }}
+              <span v-if="rightPanel.task.failed"> · 失败 {{ rightPanel.task.failed }}</span>
+            </div>
+            <a-progress
+              :percent="rightPanel.task.total ? Math.round((rightPanel.task.completed + rightPanel.task.failed) / rightPanel.task.total * 100) : 0"
+              size="small"
+              :status="rightPanel.task.failed ? 'exception' : undefined"
+            />
+            <div class="right-subtitle">患者明细（{{ (rightPanel.task.items || []).length }}）</div>
+            <ul v-if="rightPanel.task.items && rightPanel.task.items.length" class="patient-list">
+              <li v-for="item in rightPanel.task.items" :key="item.id">
+                <div class="patient-line">
+                  <span class="patient-name">{{ item.name }}</span>
+                  <a-tag :color="itemStatusOf(item).color">{{ itemStatusOf(item).label }}</a-tag>
+                </div>
+                <span v-if="item.error" class="patient-path">{{ item.error }}</span>
+              </li>
+            </ul>
+            <a-empty v-else description="无患者明细" />
           </template>
 
           <template v-else>
@@ -716,6 +755,8 @@ body {
 .right-empty { padding: 4rem 0; }
 .clickable-row { cursor: pointer; }
 .queue-summary { color: #8b949e; font-size: 0.82rem; margin-bottom: 0.4rem; }
+.task-failed-count { color: #f85149; font-size: 0.78rem; }
+.patient-line { display: flex; align-items: center; gap: 0.5rem; }
 .patient-list { margin: 0; padding: 0; list-style: none; }
 .patient-list li {
   display: flex;
