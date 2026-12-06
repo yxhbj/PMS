@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { message } from 'ant-design-vue'
+import { message, theme } from 'ant-design-vue'
 import { PlusOutlined, EyeOutlined, DeleteOutlined, PictureOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
+
+const themeConfig = { algorithm: theme.darkAlgorithm }
 
 const tpsOptions = [
   { value: 'pinnacle', label: 'Pinnacle' },
@@ -341,10 +343,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <a-config-provider :theme="themeConfig">
   <div class="page">
     <div class="header">
       <h1>PMS 计划资料转换</h1>
-      <p class="sub">先定义数据源，再添加转换任务；完成后可在下方浏览每个患者的转换结果。</p>
+      <p class="sub">先定义数据源，点击「转换」即可一键入队；完成后可在下方浏览每个患者的转换结果。</p>
     </div>
 
     <a-card class="panel" :bordered="false" title="数据源">
@@ -543,6 +546,7 @@ onBeforeUnmount(() => {
       </a-spin>
     </a-drawer>
   </div>
+  </a-config-provider>
 </template>
 
 <style>
