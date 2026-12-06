@@ -70,12 +70,19 @@ function serveStatic (req, res) {
     const index = path.join(DIST, 'index.html')
     if (fs.existsSync(index)) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-store')
       return fs.createReadStream(index).pipe(res)
     }
     res.statusCode = 404
     return res.end('not found')
   }
-  res.setHeader('Content-Type', MIME[path.extname(file)] || 'application/octet-stream')
+  const ext = path.extname(file)
+  res.setHeader('Content-Type', MIME[ext] || 'application/octet-stream')
+  if (ext === '.html') {
+    res.setHeader('Cache-Control', 'no-store')
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+  }
   fs.createReadStream(file).pipe(res)
 }
 
