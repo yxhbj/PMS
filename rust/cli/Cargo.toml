@@ -23,4 +23,6 @@ tiny_http = "0.12"
 png = "0.17"
 base64 = "0.22"
 include_dir = "0.7"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 rfd = { version = "0.18.0", default-features = false }

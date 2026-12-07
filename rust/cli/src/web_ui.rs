@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use include_dir::{include_dir, Dir};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -624,6 +625,7 @@ pub fn list_output_files(output: &Path) -> Vec<String> {
     files
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn native_pick(value: &Value) -> Value {
     let kind = value
         .get("kind")
@@ -652,4 +654,9 @@ pub fn native_pick(value: &Value) -> Value {
         Some(path) => json!({ "ok": true, "path": path.display().to_string() }),
         None => json!({ "ok": true, "cancelled": true }),
     }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn native_pick(_value: &Value) -> Value {
+    json!({ "ok": true, "cancelled": true })
 }

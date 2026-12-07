@@ -93,6 +93,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn matches_js_reference_outputs() {
         let cases = [
             (
@@ -128,14 +129,18 @@ mod tests {
 
     #[test]
     fn keeps_the_label_readable_while_the_identity_keeps_the_digest_unique() {
-        let input = "D:\\SRSS\\sample.tar";
+        let (output_root, input) = if cfg!(windows) {
+            ("D:\\SRSS", "D:\\SRSS\\sample.tar")
+        } else {
+            ("/data/SRSS", "/data/SRSS/sample.tar")
+        };
         let first = build_tps_conversion_output_dir(
-            "D:\\SRSS",
+            output_root,
             input,
             "Alice-123-49::Institution_2/Mount_0/Patient_49",
         );
         let second = build_tps_conversion_output_dir(
-            "D:\\SRSS",
+            output_root,
             input,
             "Alice-123-49::Institution_12/Mount_0/Patient_49",
         );
