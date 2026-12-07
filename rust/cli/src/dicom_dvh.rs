@@ -154,7 +154,7 @@ pub fn read_rtstruct(path: &std::path::Path) -> Result<Vec<Roi>, String> {
                 {
                     let data = read_floats(contour_item, dicom_dictionary_std::tags::CONTOUR_DATA)?;
                     let mut points = Vec::with_capacity(data.len() / 3);
-                    for triple in data.chunks_exact(3) {
+                    for triple in data.as_chunks::<3>().0 {
                         points.push([triple[0], triple[1], triple[2]]);
                     }
                     contours.push(Contour { points });

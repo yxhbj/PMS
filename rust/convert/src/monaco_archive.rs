@@ -1121,7 +1121,9 @@ fn decode_monaco_dose_grid(
         .ok_or_else(|| "Monaco dose payload has no dose scale".to_string())?;
     let dense_payload = decode_monaco_dense_payload(&bytes, &parsed)?;
     let mut values = dense_payload
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64 * scale)
         .collect::<Vec<_>>();
     if values.len() != grid.voxel_count {

@@ -100,7 +100,9 @@ pub fn read_image_set(patient_dir: &Path, index: usize) -> Result<ImageSet> {
 
 fn decode_u16(bytes: &[u8], little_endian: bool) -> Vec<u16> {
     bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let b = [pair[0], pair[1]];
             if little_endian {

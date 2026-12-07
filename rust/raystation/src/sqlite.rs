@@ -266,7 +266,9 @@ pub fn parse_i64_blob(bytes: &[u8]) -> Option<Vec<i64>> {
     }
     if bytes.len().is_multiple_of(4) {
         let values = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as i64)
             .collect::<Vec<_>>();
         if plausible_i64_values(&values) {
@@ -275,7 +277,9 @@ pub fn parse_i64_blob(bytes: &[u8]) -> Option<Vec<i64>> {
     }
     if bytes.len().is_multiple_of(8) {
         let values = bytes
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|chunk| {
                 i64::from_le_bytes([
                     chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
@@ -295,7 +299,9 @@ pub fn parse_f64_blob(bytes: &[u8]) -> Option<Vec<f64>> {
     }
     if bytes.len().is_multiple_of(8) {
         let little_endian = bytes
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|chunk| {
                 f64::from_le_bytes([
                     chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
@@ -307,7 +313,9 @@ pub fn parse_f64_blob(bytes: &[u8]) -> Option<Vec<f64>> {
         }
 
         let big_endian = bytes
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|chunk| {
                 f64::from_be_bytes([
                     chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
@@ -320,7 +328,9 @@ pub fn parse_f64_blob(bytes: &[u8]) -> Option<Vec<f64>> {
     }
     if bytes.len().is_multiple_of(4) {
         let float32 = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64)
             .collect::<Vec<_>>();
         if plausible_f64_values(&float32) {

@@ -1101,7 +1101,11 @@ mod tests {
             .to_bytes()
             .unwrap();
         assert_eq!(pixel_bytes.len(), 16);
-        assert!(pixel_bytes.chunks_exact(2).any(|bytes| bytes != [0, 0]));
+        assert!(pixel_bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|bytes| *bytes != [0, 0]));
 
         cleanup(&request);
     }

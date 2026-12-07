@@ -156,7 +156,7 @@ pub fn build_monaco_tel_leaf_pairs(boundaries_mm: &[f64]) -> Result<Vec<LeafPair
 
 fn encode_monaco_tel_leaf_positions(positions_mm: &[f64]) -> String {
     let mut encoded = Vec::<String>::with_capacity(positions_mm.len());
-    for pair in positions_mm.chunks_exact(2) {
+    for pair in positions_mm.as_chunks::<2>().0 {
         encoded.push(format_float(pair[0] / 10.0));
         encoded.push(format_float(pair[1] / 10.0));
     }

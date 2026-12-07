@@ -139,7 +139,9 @@ impl Study {
             ])]);
         }
         Ok(points
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|point| self.pixel_point([point[0], point[1]], position_mm))
             .collect())
     }

@@ -298,7 +298,7 @@ pub fn load_roi_contours(
     Ok(contours_by_roi
         .into_iter()
         .map(|(roi_id, mut contours)| {
-            contours.sort_by(|left, right| left.0.cmp(&right.0));
+            contours.sort_by_key(|left| left.0);
             (
                 roi_id,
                 contours.into_iter().map(|(_, contour)| contour).collect(),

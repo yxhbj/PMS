@@ -745,11 +745,8 @@ pub fn xml_root_name(text: &str) -> Option<String> {
         if !name.is_empty() {
             return Some(name);
         }
-        if let Some(end) = rest.find('>') {
-            rest = &rest[end + 1..];
-        } else {
-            return None;
-        }
+        let end = rest.find('>')?;
+        rest = &rest[end + 1..];
     }
     None
 }

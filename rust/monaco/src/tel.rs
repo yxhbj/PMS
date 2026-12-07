@@ -250,7 +250,9 @@ pub fn parse_monaco_tel_plan_geometry_lines(
                 ));
             }
             if leaf_positions_mm
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .any(|pair| pair[0] > pair[1])
             {
                 return Err(format!(

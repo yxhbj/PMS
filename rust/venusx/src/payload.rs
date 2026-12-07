@@ -42,7 +42,7 @@ pub fn decode_ct_pixels(bytes: &[u8], size: usize) -> Result<Vec<u8>, String> {
         ));
     }
     let mut pixels = Vec::with_capacity(expected);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let value = i32::from(u16::from_le_bytes([pair[0], pair[1]])) - 1024;
         let value = i16::try_from(value)
             .map_err(|_| "VenusX CTValue cannot be represented as signed HU")?;

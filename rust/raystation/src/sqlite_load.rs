@@ -41,7 +41,9 @@ pub fn decode_point3_custom_slot_stream(bytes: &[u8]) -> Option<Vec<Point3Custom
         return None;
     }
 
-    tail.chunks_exact(5)
+    tail.as_chunks::<5>()
+        .0
+        .iter()
         .map(|chunk| {
             let payload: [u8; 4] = chunk.get(1..5)?.try_into().ok()?;
             Some(Point3CustomSlot {
@@ -1382,8 +1384,7 @@ pub fn load_treatment_plans(
                 .then_with(|| left.name.cmp(&right.name))
         });
         for beam in &mut plan.beams {
-            beam.control_points
-                .sort_by(|left, right| left.segment_number.cmp(&right.segment_number));
+            beam.control_points.sort_by_key(|left| left.segment_number);
         }
     }
 
@@ -2650,7 +2651,9 @@ pub fn decode_tail_i32_values(bytes: &[u8], preferred_counts: &[usize]) -> Optio
         }
         let start = bytes.len() - count * 4;
         let values = bytes[start..]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect::<Vec<_>>();
         if plausible_i32_values(&values) {
@@ -2667,7 +2670,9 @@ pub fn decode_tail_i64_values(bytes: &[u8], preferred_counts: &[usize]) -> Optio
         }
         let start = bytes.len() - count * 8;
         let values = bytes[start..]
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|chunk| {
                 i64::from_le_bytes([
                     chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
@@ -2688,7 +2693,9 @@ pub fn decode_tail_f64_values(bytes: &[u8], preferred_counts: &[usize]) -> Optio
         }
         let start = bytes.len() - count * 8;
         let values = bytes[start..]
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|chunk| {
                 f64::from_le_bytes([
                     chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
@@ -2780,7 +2787,9 @@ pub fn decode_unique_dose_f32_values(bytes: &[u8], expected_count: usize) -> Opt
     for candidate in snappy_payload_candidates(bytes) {
         if candidate.len() == expected_count * 4 {
             let values = candidate
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64)
                 .collect::<Vec<_>>();
             if plausible_f64_values(&values) {
@@ -2828,7 +2837,9 @@ pub fn decode_binaryformatter_f64_array_at(
     let data_end = data_start.checked_add(count.checked_mul(8)?)?;
     let values = bytes
         .get(data_start..data_end)?
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|chunk| {
             f64::from_le_bytes([
                 chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
@@ -3004,7 +3015,9 @@ pub fn decode_binaryformatter_f64_array(
         }
 
         let values = bytes[data_start..data_end]
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|chunk| {
                 f64::from_le_bytes([
                     chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
@@ -6047,7 +6060,7 @@ pub fn raystation_point3_values_cm_to_mm(values_cm: Vec<f64>) -> Option<Vec<f64>
         return None;
     }
 
-    if !values_cm.chunks_exact(3).all(|point| {
+    if !values_cm.as_chunks::<3>().0.iter().all(|point| {
         point
             .iter()
             .all(|value| value.is_finite() && value.abs() <= 1_000.0)
@@ -6067,7 +6080,7 @@ pub fn raystation_point3_values_cm_to_mm(values_cm: Vec<f64>) -> Option<Vec<f64>
 }
 
 pub fn raystation_points_are_coplanar(values: &[f64], tolerance: f64) -> bool {
-    let points = values.chunks_exact(3).collect::<Vec<_>>();
+    let points = values.as_chunks::<3>().0.iter().collect::<Vec<_>>();
     let Some(origin) = points.first() else {
         return false;
     };
@@ -6164,7 +6177,7 @@ pub fn decode_compact_contour_od1d_lane_polyline(
         return None;
     }
 
-    points_with_anchor.sort_by(|left, right| left.0.cmp(&right.0));
+    points_with_anchor.sort_by_key(|left| left.0);
     let mut pairs = points_with_anchor
         .into_iter()
         .map(|(_, x, y)| (x, y))
@@ -6285,7 +6298,7 @@ pub fn decode_compact_contour_od1d_anchor_pairs_polyline(
         return None;
     }
 
-    points_with_anchor.sort_by(|left, right| left.0.cmp(&right.0));
+    points_with_anchor.sort_by_key(|left| left.0);
     let mut pairs = points_with_anchor
         .into_iter()
         .map(|(_, x, y)| (x, y))
@@ -6459,7 +6472,7 @@ pub fn decode_compact_contour_alt_small_lane_polyline(
         return None;
     }
 
-    points_with_anchor.sort_by(|left, right| left.0.cmp(&right.0));
+    points_with_anchor.sort_by_key(|left| left.0);
     let mut pairs = points_with_anchor
         .into_iter()
         .map(|(_, x, y)| (x, y))
@@ -6601,7 +6614,7 @@ pub fn decode_compact_contour_alt_small_anchor_pairs_polyline(
         return None;
     }
 
-    points_with_anchor.sort_by(|left, right| left.0.cmp(&right.0));
+    points_with_anchor.sort_by_key(|left| left.0);
     let mut pairs = points_with_anchor
         .into_iter()
         .map(|(_, x, y)| (x, y))
@@ -6788,7 +6801,7 @@ pub fn decode_compact_contour_alt_small_family_walk_polyline(
         return None;
     }
 
-    points_with_anchor.sort_by(|left, right| left.0.cmp(&right.0));
+    points_with_anchor.sort_by_key(|left| left.0);
     let mut pairs = points_with_anchor
         .into_iter()
         .map(|(_, x, y)| (x, y))
@@ -7048,7 +7061,9 @@ pub fn decode_compact_contour_alt_small_sparse_coordish_polygon(
 
 pub fn compact_coordish_pairs_from_values(values: &[f64]) -> Vec<(f64, f64)> {
     let mut pairs = values
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter_map(|chunk| {
             let x = chunk[0];
             let y = chunk[1];
@@ -7167,7 +7182,7 @@ pub fn decode_compact_contour_od1d_family_walk_polyline(
         return None;
     }
 
-    points_with_anchor.sort_by(|left, right| left.0.cmp(&right.0));
+    points_with_anchor.sort_by_key(|left| left.0);
     let mut pairs = points_with_anchor
         .into_iter()
         .map(|(_, x, y)| (x, y))
@@ -8233,7 +8248,9 @@ pub fn decode_deformation_matrix(blob: &[u8]) -> Result<Vec<f64>, String> {
         ));
     }
     Ok(decompressed
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|chunk| {
             f64::from_le_bytes([
                 chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],

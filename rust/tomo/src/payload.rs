@@ -37,7 +37,7 @@ pub fn fill_float_payload_stats(summary: &mut TomoDosePayloadSummary, bytes: &[u
     let mut nonzero_value_count = 0usize;
     let mut min_value = None::<f64>;
     let mut max_value = None::<f64>;
-    for chunk in bytes.chunks_exact(4) {
+    for chunk in bytes.as_chunks::<4>().0 {
         let value = f32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64;
         if !value.is_finite() {
             continue;
@@ -61,7 +61,7 @@ pub fn fill_f64_payload_stats(summary: &mut TomoDeliveryPayloadSummary, bytes: &
     let mut nonzero_value_count = 0usize;
     let mut min_value = None::<f64>;
     let mut max_value = None::<f64>;
-    for chunk in bytes.chunks_exact(8) {
+    for chunk in bytes.as_chunks::<8>().0 {
         let value = f64::from_be_bytes([
             chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
         ]);

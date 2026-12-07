@@ -230,7 +230,7 @@ pub fn decode_legacy_payload(bytes: &[u8]) -> Result<Vec<LegacyPayloadValue>, St
 
 fn chunk_le_f64(bytes: &[u8], _size: usize, count: usize) -> Vec<f64> {
     let mut values = Vec::with_capacity(count);
-    for chunk in bytes.chunks_exact(8).take(count) {
+    for chunk in bytes.as_chunks::<8>().0.iter().take(count) {
         values.push(f64::from_le_bytes([
             chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
         ]));
@@ -240,7 +240,7 @@ fn chunk_le_f64(bytes: &[u8], _size: usize, count: usize) -> Vec<f64> {
 
 fn chunk_le_f32(bytes: &[u8], _size: usize, count: usize) -> Vec<f32> {
     let mut values = Vec::with_capacity(count);
-    for chunk in bytes.chunks_exact(4).take(count) {
+    for chunk in bytes.as_chunks::<4>().0.iter().take(count) {
         values.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
     values
@@ -248,7 +248,7 @@ fn chunk_le_f32(bytes: &[u8], _size: usize, count: usize) -> Vec<f32> {
 
 fn chunk_le_i32(bytes: &[u8], _size: usize, count: usize) -> Vec<i32> {
     let mut values = Vec::with_capacity(count);
-    for chunk in bytes.chunks_exact(4).take(count) {
+    for chunk in bytes.as_chunks::<4>().0.iter().take(count) {
         values.push(i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
     values
@@ -1258,10 +1258,7 @@ fn chain_contour_segments(segments: Vec<((f64, f64), (f64, f64))>) -> Vec<Vec<(f
     while !remaining.is_empty() {
         let mut loop_points = vec![remaining[0].0, remaining[0].1];
         remaining.remove(0);
-        loop {
-            let Some(tail) = loop_points.last().copied() else {
-                break;
-            };
+        while let Some(tail) = loop_points.last().copied() {
             let Some(index) = remaining
                 .iter()
                 .position(|(a, b)| points_equal(*a, tail) || points_equal(*b, tail))
@@ -2104,7 +2101,9 @@ fn build_binary_roi_contours(
 /// order (x-fastest for the observed legacy layout).
 fn decode_legacy_dose_f32_payload(bytes: &[u8]) -> Vec<f64> {
     bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| f64::from(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])))
         .collect()
 }

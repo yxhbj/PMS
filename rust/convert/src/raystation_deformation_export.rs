@@ -203,7 +203,9 @@ mod tests {
         assert_eq!(artifact.dimension, [2, 1, 1]);
         let values: Vec<f32> = artifact
             .payload_bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect();
         assert_eq!(values, vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);

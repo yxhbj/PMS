@@ -96,13 +96,8 @@ fn parse_roi_field(roi: &mut RoiRecord, line: &str) {
 /// value trimmed and surrounding quotes removed.
 pub(crate) fn split_key_value(line: &str) -> Option<(String, String)> {
     let line = line.trim();
-    let (key, value) = if let Some(pos) = line.find('=') {
-        (line[..pos].trim(), line[pos + 1..].trim())
-    } else if let Some(pos) = line.find(':') {
-        (line[..pos].trim(), line[pos + 1..].trim())
-    } else {
-        return None;
-    };
+    let pos = line.find('=').or_else(|| line.find(':'))?;
+    let (key, value) = (line[..pos].trim(), line[pos + 1..].trim());
     if key.is_empty() {
         return None;
     }

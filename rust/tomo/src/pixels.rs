@@ -10,7 +10,7 @@ pub fn decode_tomo_short_data_pixels(source: &[u8]) -> Result<Vec<u8>, String> {
         ));
     }
     let mut output = Vec::<u8>::with_capacity(source.len());
-    for chunk in source.chunks_exact(2) {
+    for chunk in source.as_chunks::<2>().0 {
         output.extend_from_slice(&u16::from_be_bytes([chunk[0], chunk[1]]).to_le_bytes());
     }
     Ok(output)
@@ -26,7 +26,9 @@ pub fn decode_tomo_float_data_values(source: &[u8]) -> Result<Vec<f64>, String> 
         ));
     }
     Ok(source
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| f32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64)
         .collect())
 }

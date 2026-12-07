@@ -361,13 +361,8 @@ fn first_string_value(block: &str, key: &str) -> String {
 }
 
 fn split_field_line(line: &str) -> Option<(String, String)> {
-    let (name, value) = if let Some(pos) = line.find('=') {
-        (line[..pos].trim(), line[pos + 1..].trim())
-    } else if let Some(pos) = line.find(':') {
-        (line[..pos].trim(), line[pos + 1..].trim())
-    } else {
-        return None;
-    };
+    let pos = line.find('=').or_else(|| line.find(':'))?;
+    let (name, value) = (line[..pos].trim(), line[pos + 1..].trim());
     if name.is_empty() {
         return None;
     }
